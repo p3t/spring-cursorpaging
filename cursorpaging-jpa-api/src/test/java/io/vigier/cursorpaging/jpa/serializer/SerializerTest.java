@@ -314,6 +314,19 @@ class SerializerTest {
         assertThat( deserializedRequest ).isEqualTo( request );
     }
 
+    @Test
+    void shouldSerializeAndDeserializeFiltersOnMapEntries() {
+        final var color = Attribute.of( SingleAttribute.ofMapEntry( "labels", "app.color", String.class ) );
+        final var request = PageRequest.<TestEntity>create( b -> b.asc( TestEntity_.name )
+                .filter( Filters.or( Filters.attribute( color ).equalTo( "red" ),
+                        Filters.attribute( color ).notEqualTo( "blue" ) ) ) );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+
+        final var deserializedRequest = serializer.toPageRequest( serializer.toBase64( request ) );
+
+        assertThat( deserializedRequest ).isEqualTo( request );
+    }
+
     private PageRequest<TestEntity> createPageRequest() {
         final var attribute1 = Attribute.of( //
                 SingleAttribute.of( "one", TestEntity.class ), //

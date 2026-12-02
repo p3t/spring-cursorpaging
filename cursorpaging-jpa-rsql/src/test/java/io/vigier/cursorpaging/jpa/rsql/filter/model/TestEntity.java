@@ -11,5 +11,6 @@ public class TestEntity {
     private String name;
     private Integer age;
     private AuditInfo auditInfo;
+    private java.util.Map<String, String> labels;
 }
 

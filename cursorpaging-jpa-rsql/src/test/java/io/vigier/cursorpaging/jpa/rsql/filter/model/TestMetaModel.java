@@ -1,5 +1,7 @@
 package io.vigier.cursorpaging.jpa.rsql.filter.model;
 
+import jakarta.persistence.metamodel.MapAttribute;
+import jakarta.persistence.metamodel.Type;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
@@ -31,6 +33,7 @@ public class TestMetaModel {
         // Root entity attributes
         mockAttribute( entityType, "name", String.class );
         mockAttribute( entityType, "age", Integer.class );
+        mockMapAttribute( entityType, "labels" );
 
         // Embedded 'auditInfo' and its nested attributes
         mockAttribute( entityType, "auditInfo", AuditInfo.class );
@@ -64,6 +67,22 @@ public class TestMetaModel {
     }
 
     // -- internal helper --
+
+    @SuppressWarnings( "unchecked" )
+    private static <X> void mockMapAttribute( final ManagedType<X> managedType, final String name ) {
+        final MapAttribute<X, String, String> attr = mock( MapAttribute.class );
+        final Type<String> elementType = mock( Type.class );
+        lenient().when( attr.getName() )
+                .thenReturn( name );
+        lenient().when( attr.getElementType() )
+                .thenReturn( elementType );
+        lenient().when( elementType.getJavaType() )
+                .thenReturn( String.class );
+        lenient().when( elementType.getPersistenceType() )
+                .thenReturn( Type.PersistenceType.BASIC );
+        lenient().when( managedType.getAttribute( name ) )
+                .thenReturn( (MapAttribute) attr );
+    }
 
     @SuppressWarnings( "unchecked" )
     private static <X> void mockAttribute( final ManagedType<X> managedType, final String name,
