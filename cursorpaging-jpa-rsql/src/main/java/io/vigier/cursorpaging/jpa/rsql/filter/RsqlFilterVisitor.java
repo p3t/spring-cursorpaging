@@ -57,9 +57,15 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
             RSQLOperators.NOT_EQUAL, FilterType.NOT_LIKE );
 
     private final AttributeResolver resolver;
+    private final RsqlValueConverter valueConverter;
 
     RsqlFilterVisitor( final AttributeResolver resolver ) {
+        this( resolver, RsqlValueConverter.IDENTITY );
+    }
+
+    RsqlFilterVisitor( final AttributeResolver resolver, final RsqlValueConverter valueConverter ) {
         this.resolver = resolver;
+        this.valueConverter = valueConverter;
     }
 
     @Override
@@ -93,7 +99,11 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
             return wildcardAwareFilter( node, attribute, filterType );
         }
 
-        final var values = convertValues( node.getArguments(), attribute.type() );
+        final var arguments = node.getArguments()
+                .stream()
+                .map( argument -> valueConverter.convert( attribute, argument ) )
+                .toList();
+        final var values = convertValues( arguments, attribute.type() );
         return Filter.create( b -> b.attribute( attribute )
                 .type( filterType )
                 .values( values ) );
@@ -118,6 +128,7 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
         }
         final var values = arguments.stream()
                 .map( RsqlFilterVisitor::unescapeWildcard )
+                .map( argument -> valueConverter.convert( attribute, argument ) )
                 .toList();
         return Filter.create( b -> b.attribute( attribute )
                 .type( filterType )

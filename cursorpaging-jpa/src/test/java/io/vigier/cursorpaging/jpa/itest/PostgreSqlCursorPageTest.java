@@ -1,5 +1,9 @@
 package io.vigier.cursorpaging.jpa.itest;
 
+
+import jakarta.persistence.EntityManager;
+import io.vigier.cursorpaging.jpa.impl.JpaMetamodelAttributeResolver;
+import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.Filter;
 import io.vigier.cursorpaging.jpa.FilterRule;
@@ -54,6 +58,7 @@ import static io.vigier.cursorpaging.jpa.itest.TestData.NAME_BRAVO;
 import static io.vigier.cursorpaging.jpa.itest.TestData.TAG_RED;
 import static io.vigier.cursorpaging.jpa.itest.model.AccessEntry.Action.READ;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 @SpringBootTest
@@ -73,6 +78,8 @@ class PostgreSqlCursorPageTest {
     private TestDataPersister testDataPersister;
     @Autowired
     private TagRepository tagRepository;
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     void contextLoads() {
@@ -586,6 +593,68 @@ class PostgreSqlCursorPageTest {
         final var page2 = dataRecordRepository.loadPage( nextRequest );
         assertThat( page2 ).hasSize( 5 )
                 .allMatch( r -> names.contains( r.getName() ) && status.contains( r.getStatus() ) );
+    }
+
+    private Attribute label( final String key ) {
+        return JpaMetamodelAttributeResolver.of( entityManager.getMetamodel(), DataRecord.class )
+                .resolve( "labels." + key );
+    }
+
+    private List<DataRecord> loadAll( final QueryElement filter ) {
+        return dataRecordRepository.loadPage(
+                PageRequest.create( r -> r.asc( DataRecord_.id ).pageSize( 1000 ).filter( filter ) ) ).content();
+    }
+
+    private List<UUID> idsOf( final List<DataRecord> records ) {
+        return records.stream().map( DataRecord::getId ).toList();
+    }
+
+    @Test
+    void shouldFilterByMapEntry() {
+        final var all = defaultData( 30 ).records();
+
+        final var red = loadAll( Filter.create( f -> f.attribute( label( TestData.LABEL_COLOR ) ).equalTo( "red" ) ) );
+
+        assertThat( idsOf( red ) ).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf( idsOf(
+                        all.stream().filter( r -> "red".equals( r.getLabels().get( TestData.LABEL_COLOR ) ) ).toList() ) );
+    }
+
+    @Test
+    void shouldFilterByEntriesOfSameMapWithOrWithoutDuplicates() {
+        final var all = defaultData( 30 ).records();
+
+        final var redOrLarge = loadAll( Filters.or(
+                Filter.create( f -> f.attribute( label( TestData.LABEL_COLOR ) ).equalTo( "red" ) ),
+                Filter.create( f -> f.attribute( label( TestData.LABEL_SIZE ) ).equalTo( "L" ) ) ) );
+
+        assertThat( idsOf( redOrLarge ) ).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf( idsOf( all.stream()
+                        .filter( r -> "red".equals( r.getLabels().get( TestData.LABEL_COLOR ) ) || "L".equals(
+                                r.getLabels().get( TestData.LABEL_SIZE ) ) )
+                        .toList() ) );
+    }
+
+    @Test
+    void shouldNotMatchMissingMapEntryWithNegatedFilter() {
+        final var all = defaultData( 30 ).records();
+
+        final var notLarge = loadAll(
+                Filter.create( f -> f.attribute( label( TestData.LABEL_SIZE ) ).notEqualTo( "L" ) ) );
+
+        assertThat( idsOf( notLarge ) ).containsExactlyInAnyOrderElementsOf(
+                idsOf( all.stream().filter( r -> "S".equals( r.getLabels().get( TestData.LABEL_SIZE ) ) ).toList() ) );
+    }
+
+    @Test
+    void shouldRejectOrderingByMapEntry() {
+        defaultData( 3 );
+        final var request = PageRequest.<DataRecord>create(
+                r -> r.asc( label( TestData.LABEL_COLOR ) ).asc( DataRecord_.id ) );
+
+        assertThatThrownBy( () -> dataRecordRepository.loadPage( request ) ).rootCause()
+                .isInstanceOf( IllegalArgumentException.class )
+                .hasMessageContaining( "labels.color" );
     }
 
     @Test
