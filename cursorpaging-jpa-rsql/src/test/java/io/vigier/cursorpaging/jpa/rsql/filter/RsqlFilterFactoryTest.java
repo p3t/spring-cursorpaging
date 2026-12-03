@@ -1,7 +1,11 @@
 package io.vigier.cursorpaging.jpa.rsql.filter;
 
 import cz.jirutka.rsql.parser.ast.RSQLOperators;
+import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.Filter;
+import io.vigier.cursorpaging.jpa.FilterRule;
+import io.vigier.cursorpaging.jpa.Filters;
+import io.vigier.cursorpaging.jpa.QueryBuilder;
 import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.filter.AndFilter;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
@@ -9,7 +13,9 @@ import io.vigier.cursorpaging.jpa.filter.OrFilter;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestEntity;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestMetaModel;
 import java.time.Instant;
+import jakarta.persistence.criteria.Predicate;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +71,13 @@ class RsqlFilterFactoryTest {
                 Arguments.of( "name!=Jo*", "name", String.class, FilterType.NOT_LIKE, List.of( "Jo%" ) ),
                 // an escaped asterisk stays a literal one
                 Arguments.of( "name==Jo\\*hn", "name", String.class, FilterType.EQUAL_TO, List.of( "Jo*hn" ) ),
+                // map entries
+                Arguments.of( "labels.color==red", "labels.color", String.class, FilterType.EQUAL_TO,
+                        List.of( "red" ) ),
+                Arguments.of( "labels.color=out=(red,blue)", "labels.color", String.class, FilterType.NOT_EQUAL_TO,
+                        List.of( "red", "blue" ) ),
+                Arguments.of( "labels.color==re*", "labels.color", String.class, FilterType.LIKE,
+                        List.of( "re%" ) ),
                 // integer type conversion
                 Arguments.of( "age==42", "age", Integer.class, FilterType.EQUAL_TO, List.of( 42 ) ),
                 // dotted / embedded attribute paths
@@ -88,6 +101,121 @@ class RsqlFilterFactoryTest {
                 .type() ).isEqualTo( expectedType );
         assertThat( filter.operation() ).isEqualTo( expectedOp );
         assertThat( values( filter ) ).isEqualTo( expectedValues );
+    }
+
+    // -- value converter --
+
+    @Test
+    void shouldConvertValuesButNotWildcardPatterns() {
+        final var converting = factory.withValueConverter(
+                ( attribute, value ) -> "labels.version".equals( attribute.name() ) ? "v" + value : value );
+
+        final AndFilter result = (AndFilter) converting.toFilter(
+                "labels.version=in=(1,2);labels.version!=3*;name==1" );
+
+        assertThat( result.filters() ).map( f -> values( (Filter) f ) )
+                .containsExactly( List.of( "v1", "v2" ), List.of( "3%" ), List.of( "1" ) );
+    }
+
+    // -- attribute resolver customization --
+
+    @Test
+    void shouldUseCustomizedAttributeResolver() {
+        final var restricted = factory.withAttributeResolver( jpa -> selector -> {
+            if ( "age".equals( selector ) ) {
+                throw new IllegalArgumentException( "Selector not allowed: " + selector );
+            }
+            return jpa.resolve( "nick".equals( selector ) ? "name" : selector );
+        } );
+
+        final Filter nickFilter = (Filter) restricted.toFilter( "nick==Jo" );
+
+        assertThat( nickFilter.attribute()
+                .name() ).isEqualTo( "name" );
+        assertThatThrownBy( () -> restricted.toFilter( "age==1" ) ).isInstanceOf( IllegalArgumentException.class );
+    }
+
+    // -- selector handlers --
+
+    @Test
+    void shouldCreateFilterOfSelectorWithHandler() {
+        final var comparison = new AtomicReference<RsqlComparison>();
+        final var withHandler = factory.withSelector( "nick", c -> {
+            comparison.set( c );
+            return Filters.attribute( Attribute.of( "name", String.class ) )
+                    .notEqualTo( c.values() );
+        } );
+
+        final AndFilter result = (AndFilter) withHandler.toFilter( "nick=out=(Jo\\*,Al);age==1" );
+
+        assertThat( result.filters() ).map( f -> ((Filter) f).attribute()
+                .name() ).containsExactly( "name", "age" );
+        assertThat( comparison.get()
+                .selector() ).isEqualTo( "nick" );
+        assertThat( comparison.get()
+                .isNegated() ).isTrue();
+        assertThat( comparison.get()
+                .hasWildcard() ).isFalse();
+        assertThat( comparison.get()
+                .values() ).containsExactly( "Jo*", "Al" );
+    }
+
+    @Test
+    void shouldProvideLikePatternsOfComparisonWithWildcard() {
+        final var comparison = new RsqlComparison( "nick", RSQLOperators.EQUAL, List.of( "Jo*" ) );
+
+        assertThat( comparison.hasWildcard() ).isTrue();
+        assertThat( comparison.isEquality() ).isTrue();
+        assertThat( comparison.likePatterns() ).containsExactly( "Jo%" );
+    }
+
+    // -- scopes --
+
+    @Test
+    void shouldCombineComparisonsOfScopeWithinAnd() {
+        final AndFilter result = (AndFilter) scoped().toFilter( "age==1;sub.name==A;sub.age=gt=2" );
+
+        assertThat( result.filters() ).hasSize( 2 );
+        assertThat( result.filters()
+                .getFirst() ).isInstanceOf( Filter.class );
+        final var scope = (AndFilter) ((ScopeFilter) result.filters()
+                .get( 1 )).inner();
+        assertThat( scope.filters() ).map( f -> ((Filter) f).attribute()
+                .name() ).containsExactly( "name", "age" );
+    }
+
+    @Test
+    void shouldCreateOneScopeFilterForExpressionOfScopeOnly() {
+        final var result = (ScopeFilter) scoped().toFilter( "(sub.name==A;sub.age==1),sub.name==B" );
+
+        assertThat( result.inner() ).isInstanceOf( OrFilter.class );
+        assertThat( ((OrFilter) result.inner()).filters() ).hasSize( 2 );
+    }
+
+    @Test
+    void shouldCreateSeparateScopeFilterInMixedOperand() {
+        final AndFilter result = (AndFilter) scoped().toFilter( "sub.name==A;(age==1,sub.age==2)" );
+
+        assertThat( result.filters() ).hasSize( 2 );
+        final var mixed = (OrFilter) result.filters()
+                .getFirst();
+        assertThat( mixed.filters()
+                .get( 1 ) ).isInstanceOf( ScopeFilter.class );
+        assertThat( ((Filter) ((ScopeFilter) result.filters()
+                .get( 1 )).inner()).attribute()
+                .name() ).isEqualTo( "name" );
+    }
+
+    private RsqlFilterFactory<TestEntity> scoped() {
+        return factory.withScope( "sub.", factory, ScopeFilter::new );
+    }
+
+    private record ScopeFilter( QueryElement inner ) implements FilterRule {
+
+        @Override
+        public Predicate toPredicate( final QueryBuilder cqb ) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     // -- AND combination --

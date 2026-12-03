@@ -1,10 +1,12 @@
 package io.vigier.cursorpaging.jpa;
 
 import jakarta.annotation.Nullable;
+import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.MapJoin;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -148,7 +150,7 @@ public class Attribute {
      * @return The attribute-path pointing the property of an entity
      */
     public String name() {
-        return String.join(".", attributes.stream().map(SingleAttribute::name).toList());
+        return String.join(".", attributes.stream().map(SingleAttribute::pathName).toList());
     }
 
     /**
@@ -160,6 +162,10 @@ public class Attribute {
      * @return The path-expression to the attribute
      */
     public <E, V extends Comparable<? super V>> Expression<V> path(final Root<E> root) {
+        if (isMapEntry()) {
+            throw new IllegalStateException(
+                    "Attribute %s addresses a map entry, use path(root, criteriaBuilder)".formatted(name()));
+        }
         if (attributes.size() == 1) {
             return root.get(attributes.getFirst().name());
         }
@@ -178,6 +184,43 @@ public class Attribute {
             }
         }
         return path.getParentPath().get(name);
+    }
+
+    /**
+     * Generate a criteria expression/path using the given entity-root. Supports attributes which address an entry
+     * of a map attribute (see {@link SingleAttribute#ofMapEntry(String, String, Class)}): the map is joined with
+     * {@code LEFT JOIN ... ON KEY(map) = :mapKey} and the value of the entry is returned. So each condition matches
+     * at most one map entry per entity and a missing entry evaluates to {@code null}.
+     *
+     * @param root The root of the entity
+     * @param cb   The criteria builder, used for the join condition of a map entry
+     * @param <E>  Entity type
+     * @param <V>  Value type
+     * @return The path-expression to the attribute
+     */
+    public <E, V extends Comparable<? super V>> Expression<V> path(final Root<E> root, final CriteriaBuilder cb) {
+        return isMapEntry() ? mapEntryValue(root, cb) : path(root);
+    }
+
+    /**
+     * Check if this attribute addresses an entry of a map attribute.
+     *
+     * @return {@code true} if the last single attribute is a map entry
+     */
+    public boolean isMapEntry() {
+        return attributes.getLast().isMapEntry();
+    }
+
+    private <V extends Comparable<? super V>> Expression<V> mapEntryValue(final Root<?> root,
+            final CriteriaBuilder cb) {
+        From<?, ?> from = root;
+        for (final var a : attributes.subList(0, attributes.size() - 1)) {
+            from = from.join(a.name(), JoinType.LEFT);
+        }
+        final var mapEntry = attributes.getLast();
+        final MapJoin<?, Object, V> join = from.joinMap(mapEntry.name(), JoinType.LEFT);
+        join.on(cb.equal(join.key(), CONVERSION_SERVICE.convert(mapEntry.mapKey(), join.key().getJavaType())));
+        return join.value();
     }
 
     /**
