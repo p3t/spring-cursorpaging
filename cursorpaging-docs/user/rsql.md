@@ -167,6 +167,41 @@ public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityMa
 }
 ```
 
+## Custom Selectors
+
+Some selectors do not map to one attribute path, e.g. a condition on a collection that needs a subquery, or an OR
+over two paths. Register a `RsqlSelectorHandler` for such a selector. The handler gets the `RsqlComparison`
+(selector, operator, raw arguments) and returns any `QueryElement`, e.g. a `FilterRule`:
+
+```java
+return RsqlFilterFactory.of( entityManager, DataRecord.class )
+        .withSelector( "tag", comparison -> comparison.isNegated()
+                                            ? new NoTagRule( comparison.values() )
+                                            : new TagRule( comparison.values() ) );
+```
+
+`RsqlComparison` provides `isNegated()`, `isEquality()`, `hasWildcard()`, `values()` (wildcard escapes resolved)
+and `likePatterns()`. The value converter is not applied to the arguments of a handler.
+
+## Scopes
+
+A scope parses all comparisons with a selector prefix with the factory of another entity, and wraps the result. Use
+it if several conditions must apply to the same element of a collection (e.g. an `EXISTS` subquery):
+
+```java
+final var itemFactory = RsqlFilterFactory.of( entityManager, Item.class );
+return RsqlFilterFactory.of( entityManager, Order.class )
+        .withScope( "item.", itemFactory, ItemExistsRule::new );
+```
+
+Within an AND, all operands which only contain comparisons of the scope form **one** scope filter:
+
+| Expression                                       | Filter                                                  |
+|--------------------------------------------------|---------------------------------------------------------|
+| `status==OPEN;item.sku==A;item.qty=gt=2`         | `status = OPEN` and one scope filter `sku==A;qty=gt=2`  |
+| `(item.sku==A;item.qty=gt=2),item.sku==B`        | one scope filter for the complete expression            |
+| `item.sku==A;(status==OPEN,item.qty=gt=2)`       | `sku==A` and `qty=gt=2` are two separate scope filters  |
+
 ## Credits
 
 This module uses the open-source [`rsql-parser`](https://github.com/jirutka/rsql-parser)
