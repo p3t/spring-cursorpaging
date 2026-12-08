@@ -52,7 +52,8 @@ jobs:
     permissions:
       contents: read
       actions: read     # Download the build output of the triggering run
-      statuses: write   # Report the result on the commit of the pull request
+      statuses: write       # Report the result on the commit of the pull request
+      pull-requests: write  # Comment the result on the pull request
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -108,6 +109,19 @@ jobs:
           echo "SONAR_BRANCH_NAME=${name}" >> "$GITHUB_ENV"
           echo "Sonar branch: ${name}"
 
+      - name: Find the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # workflow_run.pull_requests is always empty for pull requests from forks
+          number="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f head="${HEAD_OWNER}:${HEAD_BRANCH}" \
+            --jq ".[] | select(.head.sha == \"${HEAD_SHA}\") | .number" | head -n 1)"
+          echo "number=${number}" >> "$GITHUB_OUTPUT"
+          echo "Pull request: ${number:-not found (closed or updated meanwhile)}"
+
       - name: Mark Sonar scan as pending
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,7 +152,29 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
           SONAR_SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
           SONAR_REPORT_TASK: ${{ runner.temp }}/scannerwork/report-task.txt
-        run: .github/scripts/sonar-summary.sh
+          SONAR_SUMMARY_FILE: ${{ runner.temp }}/sonar-summary.md
+        run: |
+          rc=0
+          .github/scripts/sonar-summary.sh || rc=$?
+          cat "$SONAR_SUMMARY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Comment Sonar result on the pull request
+        if: ${{ !cancelled() && steps.pr.outputs.number != '' && steps.sonar_summary.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          SONAR_SUMMARY_FILE: ${{ runner.temp }}/sonar-summary.md
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "# Sonar analysis"
+            echo
+            echo "Commit ${HEAD_SHA}, Sonar branch \`${SONAR_BRANCH_NAME}\`, [workflow run](${RUN_URL})."
+            echo
+            sed 's/^## /### /' "$SONAR_SUMMARY_FILE"
+          } > "${RUNNER_TEMP}/pr-comment.md"
+          .github/scripts/sticky-pr-comment.sh "$PR_NUMBER" sonar-fork-scan "${RUNNER_TEMP}/pr-comment.md"
 
       - name: Report Sonar result on the pull request commit
         if: ${{ always() }}

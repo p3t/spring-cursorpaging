@@ -3,12 +3,13 @@
 # to the GitHub job summary. Exits with 1 if the quality gate failed.
 # Required env: SONAR_PROJECT_KEY, SONAR_BRANCH_NAME
 # Optional env: SONAR_TOKEN, SONAR_HOST_URL, SONAR_REPORT_TASK, GITHUB_STEP_SUMMARY, MAX_ISSUES,
+#               SONAR_SUMMARY_FILE (write the summary to this file instead of GITHUB_STEP_SUMMARY),
 #               SONAR_SCAN_OUTCOME (outcome of the scan step: success/failure)
 set -uo pipefail
 
 SONAR_HOST_URL="${SONAR_HOST_URL:-https://sonarcloud.io}"
 SONAR_REPORT_TASK="${SONAR_REPORT_TASK:-target/sonar/report-task.txt}"
-GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+GITHUB_STEP_SUMMARY="${SONAR_SUMMARY_FILE:-${GITHUB_STEP_SUMMARY:-/dev/stdout}}"
 MAX_ISSUES="${MAX_ISSUES:-100}"
 
 summary() { echo "$@" >>"$GITHUB_STEP_SUMMARY"; }
