@@ -2,15 +2,25 @@ package io.vigier.cursorpaging.jpa.impl;
 
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.AttributeResolver;
-import io.vigier.cursorpaging.jpa.SingleAttribute;
+import io.vigier.cursorpaging.jpa.AttributeSegment;
+import io.vigier.cursorpaging.jpa.EntitySegment;
+import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import jakarta.persistence.metamodel.ManagedType;
+import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.Type;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * An {@link AttributeResolver} that uses the JPA {@link Metamodel} to look up attribute types.
  * <p>
  * Dotted selectors (e.g. {@code "auditInfo.modifiedAt"}) are resolved by walking through the metamodel, following
  * embedded and relational attributes to determine the correct Java type for each path segment.
+ * <p>
+ * The segments after a {@link MapAttribute} with basic values are the key of a map entry, e.g. {@code "labels.color"}
+ * addresses the value of the entry with key {@code "color"} of the map attribute {@code labels}.
  * <p>
  * Example:
  * <pre>{@code
@@ -53,18 +63,36 @@ public class JpaMetamodelAttributeResolver implements AttributeResolver {
     @Override
     public Attribute resolve( final String name ) {
         final var segments = name.split( "\\." );
-        final var path = new SingleAttribute[segments.length];
+        final List<AttributeSegment> path = new ArrayList<>( segments.length );
         var currentType = rootType;
 
         for ( int i = 0; i < segments.length; i++ ) {
             final var jpaAttribute = currentType.getAttribute( segments[i] );
-            path[i] = SingleAttribute.of( jpaAttribute );
+            if ( jpaAttribute instanceof final MapAttribute<?, ?, ?> mapAttribute && i < segments.length - 1 ) {
+                path.add( toMapEntry( mapAttribute, segments, i + 1 ) );
+                break;
+            }
+            path.add( EntitySegment.of( jpaAttribute ) );
 
             if ( i < segments.length - 1 ) {
                 currentType = metamodel.managedType( jpaAttribute.getJavaType() );
             }
         }
-        return Attribute.of( path );
+        return Attribute.of( path.toArray( AttributeSegment[]::new ) );
+    }
+
+    /**
+     * The segments after a map attribute are the key of the map entry, so keys may contain dots.
+     */
+    private static MapEntrySegment toMapEntry( final MapAttribute<?, ?, ?> mapAttribute, final String[] segments,
+            final int keyStart ) {
+        if ( mapAttribute.getElementType().getPersistenceType() != Type.PersistenceType.BASIC ) {
+            throw new IllegalArgumentException(
+                    "Map attribute %s must have basic values to address an entry".formatted( mapAttribute.getName() ) );
+        }
+        final var mapKey = String.join( ".", Arrays.copyOfRange( segments, keyStart, segments.length ) );
+        return MapEntrySegment.of( mapAttribute.getName(), mapKey,
+                mapAttribute.getElementType().getJavaType() );
     }
 }
 

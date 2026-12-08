@@ -32,7 +32,7 @@ class RsqlFilterFactoryTest {
     @BeforeEach
     void setUp() {
         final var metaModel = TestMetaModel.init();
-        factory = new RsqlFilterFactory<>( metaModel.entityManager(), metaModel.entityType() );
+        factory = RsqlFilterFactory.of( metaModel.entityManager(), metaModel.entityType() );
     }
 
     // -- parameterized: RSQL expression → expected attribute name, type, operation, values ---------
@@ -65,6 +65,17 @@ class RsqlFilterFactoryTest {
                 Arguments.of( "name!=Jo*", "name", String.class, FilterType.NOT_LIKE, List.of( "Jo%" ) ),
                 // an escaped asterisk stays a literal one
                 Arguments.of( "name==Jo\\*hn", "name", String.class, FilterType.EQUAL_TO, List.of( "Jo*hn" ) ),
+                // SQL LIKE special characters are escaped
+                Arguments.of( "name==10%_off\\path*", "name", String.class, FilterType.LIKE,
+                        List.of( "10\\%\\_off\\\\path%" ) ),
+                Arguments.of( "name==Jo\\*hn*", "name", String.class, FilterType.LIKE, List.of( "Jo*hn%" ) ),
+                // map entries
+                Arguments.of( "labels.color==red", "labels.color", String.class, FilterType.EQUAL_TO,
+                        List.of( "red" ) ),
+                Arguments.of( "labels.color=out=(red,blue)", "labels.color", String.class, FilterType.NOT_EQUAL_TO,
+                        List.of( "red", "blue" ) ),
+                Arguments.of( "labels.color==re*", "labels.color", String.class, FilterType.LIKE,
+                        List.of( "re%" ) ),
                 // integer type conversion
                 Arguments.of( "age==42", "age", Integer.class, FilterType.EQUAL_TO, List.of( 42 ) ),
                 // dotted / embedded attribute paths
@@ -88,6 +99,38 @@ class RsqlFilterFactoryTest {
                 .type() ).isEqualTo( expectedType );
         assertThat( filter.operation() ).isEqualTo( expectedOp );
         assertThat( values( filter ) ).isEqualTo( expectedValues );
+    }
+
+    // -- value converter --
+
+    @Test
+    void shouldConvertValuesButNotWildcardPatterns() {
+        final var converting = factory.withValueConverter(
+                ( attribute, value ) -> "labels.version".equals( attribute.name() ) ? "v" + value : value );
+
+        final AndFilter result = (AndFilter) converting.toFilter(
+                "labels.version=in=(1,2);labels.version!=3*;name==1" );
+
+        assertThat( result.filters() ).map( f -> values( (Filter) f ) )
+                .containsExactly( List.of( "v1", "v2" ), List.of( "3%" ), List.of( "1" ) );
+    }
+
+    // -- attribute resolver customization --
+
+    @Test
+    void shouldUseCustomizedAttributeResolver() {
+        final var restricted = factory.withAttributeResolver( jpa -> selector -> {
+            if ( "age".equals( selector ) ) {
+                throw new IllegalArgumentException( "Selector not allowed: " + selector );
+            }
+            return jpa.resolve( "nick".equals( selector ) ? "name" : selector );
+        } );
+
+        final Filter nickFilter = (Filter) restricted.toFilter( "nick==Jo" );
+
+        assertThat( nickFilter.attribute()
+                .name() ).isEqualTo( "name" );
+        assertThatThrownBy( () -> restricted.toFilter( "age==1" ) ).isInstanceOf( IllegalArgumentException.class );
     }
 
     // -- AND combination --

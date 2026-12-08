@@ -8,6 +8,7 @@ import io.vigier.cursorpaging.jpa.itest.model.Status;
 import io.vigier.cursorpaging.jpa.itest.model.Tag;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -35,6 +36,9 @@ public class TestData {
     public static final String[] NAMES = { NAME_ALPHA, NAME_BRAVO, "Charlie", "Delta", "Echo", "Foxtrot", "Golf",
             "Hotel", "India", "Juliett", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo",
             "Sierra", "Tango", "Uniform", "Victor", "Whiskey", "X-ray", "Yankee", "Zulu" };
+    public static final String LABEL_COLOR = "color";
+    public static final String LABEL_SIZE = "size";
+    public static final String[] LABEL_COLORS = { "red", "green", "blue" };
     public static final String TAG_RED = "red";
     public static final String TAG_BLUE = "blue";
     public static final String[] TAGS = { TAG_RED, "green", TAG_BLUE, "yellow", "black", "white", "orange", "purple",
@@ -146,12 +150,25 @@ public class TestData {
                     .integrityClass( null )
                     .auditInfo( AuditInfo.create( created, created.plus( 10, ChronoUnit.MINUTES ) ) )
                     .status( nextStatus( i ) )
-                    .tags( someTags( i ) );
+                    .tags( someTags( i ) )
+                    .labels( someLabels( i ) );
             consumer.accept( builder );
             records.add( builder.build() );
         }
         log.debug( "Number of test records created: {} total count: {}", count, records.size() );
         return this;
+    }
+
+    /**
+     * Every record has a label "color" (red, green, blue), only every second record has a label "size".
+     */
+    private static Map<String, String> someLabels( final int i ) {
+        final Map<String, String> labels = new HashMap<>();
+        labels.put( LABEL_COLOR, LABEL_COLORS[i % LABEL_COLORS.length] );
+        if ( i % 2 == 0 ) {
+            labels.put( LABEL_SIZE, i % 4 == 0 ? "S" : "L" );
+        }
+        return labels;
     }
 
     public static TestData create( final Consumer<TestDataBuilder> consumer ) {

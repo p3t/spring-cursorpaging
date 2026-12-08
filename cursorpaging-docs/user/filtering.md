@@ -87,6 +87,24 @@ void example() {
 }
 ```
 
+### Map Entries
+
+An entry of a map attribute with basic values (e.g. `@ElementCollection Map<String, String> labels`) is addressed with
+`MapEntrySegment.of( mapAttributeName, key, valueType )`:
+
+```java
+void example() {
+  final var color = Attribute.of(MapEntrySegment.of("labels", "color", String.class));
+    PageRequest.create( b -> b.asc( DataRecord_.id )
+            .filter( Filters.attribute( color ).equalTo( "red" ) ) );
+}
+```
+
+The map is joined with `LEFT JOIN … ON KEY(labels) = 'color'` and the condition applies to the value of this entry.
+Each filter on a map entry uses its own join, so a filter matches at most one entry per entity and does not create
+duplicate rows. An entity without the entry has a `NULL` value: it does not match `equalTo`, `notEqualTo`, `like`
+or a comparison. Map entries can be used in filters only: ordering a page by a map entry is not supported.
+
 ## Combining Filters — AND / OR
 
 Use `Filters.and(…)` and `Filters.or(…)` to combine multiple filters:

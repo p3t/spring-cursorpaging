@@ -1,11 +1,10 @@
 package io.vigier.cursorpaging.jpa;
 
 import jakarta.annotation.Nullable;
+import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
-import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
-import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.util.Arrays;
@@ -23,7 +22,7 @@ import org.springframework.core.convert.support.DefaultConversionService;
  * Attributes are used to describe a property of an entity which is used within
  * a {@linkplain Position}
  * <p>
- * The attribute uses a list of single attributes to address a certain value of
+ * The attribute uses a list of {@link AttributeSegment}s to address a certain value of
  * an entity. This "address" is later used
  * to generate queries.
  */
@@ -36,11 +35,11 @@ public class Attribute {
     private static final ConversionService CONVERSION_SERVICE = new DefaultConversionService();
 
     @Singular
-    private final List<SingleAttribute> attributes;
+    private final List<AttributeSegment> attributes;
 
     private final boolean ignoreCase;
 
-    public Attribute(final List<SingleAttribute> attributes) {
+    public Attribute(final List<AttributeSegment> attributes) {
         this.attributes = attributes;
         this.ignoreCase = false;
     }
@@ -53,7 +52,7 @@ public class Attribute {
      * @return the attribute
      */
     public static Attribute of(final String name, final Class<? extends Comparable<?>> type) {
-        return new Attribute(List.of(SingleAttribute.of(name, type)));
+        return new Attribute(List.of(EntitySegment.of(name, type)));
     }
 
     /**
@@ -63,7 +62,7 @@ public class Attribute {
      * @return a new Attribute
      */
     public static Attribute of(final SingularAttribute<?, ? extends Comparable<?>> sa) {
-        return new Attribute(List.of(SingleAttribute.of(sa)));
+        return new Attribute(List.of(EntitySegment.of(sa)));
     }
 
     /**
@@ -75,7 +74,7 @@ public class Attribute {
      *         attributes
      */
     public static Attribute of(final jakarta.persistence.metamodel.Attribute<?, ?>... path) {
-        return new Attribute(Arrays.stream(path).map(SingleAttribute::of).toList());
+        return new Attribute(Arrays.stream(path).<AttributeSegment>map(EntitySegment::of).toList());
     }
 
     /**
@@ -87,7 +86,7 @@ public class Attribute {
      * @return The attribute describing the path and the type of the single
      *         attributes
      */
-    public static Attribute of(final SingleAttribute... path) {
+    public static Attribute of(final AttributeSegment... path) {
         return new Attribute(Arrays.asList(path));
     }
 
@@ -101,7 +100,7 @@ public class Attribute {
      * @return The attribute describing the path and type to the specified attribute
      */
     public static Attribute of(final String name1, final Class<?> type1, final String name2, final Class<?> type2) {
-        return new Attribute(List.of(SingleAttribute.of(name1, type1), SingleAttribute.of(name2, type2)));
+        return new Attribute(List.of(EntitySegment.of(name1, type1), EntitySegment.of(name2, type2)));
     }
 
     /**
@@ -117,14 +116,14 @@ public class Attribute {
      */
     public static Attribute of(final String name1, final Class<?> type1, final String name2, final Class<?> type2,
             final String name3, final Class<?> type3) {
-        return new Attribute(List.of(SingleAttribute.of(name1, type1), SingleAttribute.of(name2, type2),
-                SingleAttribute.of(name3, type3)));
+        return new Attribute(List.of(EntitySegment.of(name1, type1), EntitySegment.of(name2, type2),
+                EntitySegment.of(name3, type3)));
     }
 
     @Nullable
     Comparable<?> valueOf(@Nullable final Object entity) {
         Object result = entity;
-        for (final SingleAttribute a : attributes) {
+        for (final AttributeSegment a : attributes) {
             result = a.valueOf(result);
         }
         if (result == null || result instanceof Comparable<?>) {
@@ -133,7 +132,7 @@ public class Attribute {
         throw new IllegalStateException("Attribute %s is not a comparable: %s".formatted(toString(), result));
     }
 
-    public List<SingleAttribute> attributes() {
+    public List<AttributeSegment> attributes() {
         return attributes;
     }
 
@@ -148,36 +147,38 @@ public class Attribute {
      * @return The attribute-path pointing the property of an entity
      */
     public String name() {
-        return String.join(".", attributes.stream().map(SingleAttribute::name).toList());
+        return String.join(".", attributes.stream().map(AttributeSegment::pathName).toList());
     }
 
     /**
-     * Generate a criteria expression/path using the given entity-root.
+     * Generate a criteria expression/path using the given entity-root. All segments except the last one are
+     * (left) joined, the last segment creates the expression for its value (see
+     * {@link AttributeSegment#path(From, CriteriaBuilder)}). For a {@link MapEntrySegment}, the map is joined with
+     * {@code LEFT JOIN ... ON KEY(map) = :mapKey} and the value of the entry is returned. So each condition matches
+     * at most one map entry per entity and a missing entry evaluates to {@code null}.
      *
      * @param root The root of the entity
+     * @param cb   The criteria builder, used e.g. for the join condition of a map entry
      * @param <E>  Entity type
      * @param <V>  Value type
      * @return The path-expression to the attribute
      */
-    public <E, V extends Comparable<? super V>> Expression<V> path(final Root<E> root) {
-        if (attributes.size() == 1) {
-            return root.get(attributes.getFirst().name());
+    public <E, V extends Comparable<? super V>> Expression<V> path(final Root<E> root, final CriteriaBuilder cb) {
+        log.trace("Generating path for attribute {} on root {}", this, root);
+        From<?, ?> from = root;
+        for (final var a : attributes.subList(0, attributes.size() - 1)) {
+            from = from.join(a.name(), JoinType.LEFT);
         }
-        Path<?> path = root;
-        String name = "";
-        final var attrIter = attributes.iterator();
-        while (attrIter.hasNext()) {
-            final var a = attrIter.next();
-            name = a.name();
-            // Intermediate attribute - create explicit join
-            if (path instanceof Root || (path instanceof Join<?, ?> && attrIter.hasNext())) {
-                path = ((From<?, ?>) path).join(name, JoinType.LEFT);
-            } else {
-                // Fallback to implicit join (might create inner join)
-                path = path.get(name);
-            }
-        }
-        return path.getParentPath().get(name);
+        return attributes.getLast().path(from, cb);
+    }
+
+    /**
+     * Check if this attribute addresses an entry of a map attribute.
+     *
+     * @return {@code true} if the last segment is a {@link MapEntrySegment}
+     */
+    public boolean isMapEntry() {
+        return attributes.getLast() instanceof MapEntrySegment;
     }
 
     /**

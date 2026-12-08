@@ -97,11 +97,12 @@ In the arguments of `==` and `!=` on **string** attributes, `*` acts as a wildca
 | `name==*ohn*`   | `name LIKE '%ohn%'`          |
 | `name!=Jo*`     | `name NOT LIKE 'Jo%'`        |
 | `name==Jo\*hn`  | `name = 'Jo*hn'` (escaped)   |
+| `name==10%_*`   | `name LIKE '10\%\_%' ESCAPE '\'` |
 
 Notes:
 
 - Wildcards are only interpreted for `==` and `!=`, not for `=in=` / `=out=`, and only for `String` attributes.
-- `%` and `_` are passed through to the SQL `LIKE` unchanged and therefore keep their SQL wildcard meaning.
+- In `LIKE` patterns, `%`, `_` and `\` are escaped (with `\` as `LIKE` escape character) and therefore match literally.
 
 ### Semantics of the negating operators
 
@@ -115,6 +116,56 @@ Paths are resolved through the JPA metamodel, e.g.:
 
 ```
 auditInfo.createdAt=gt=2024-01-01T00:00:00Z
+```
+
+### Map Entries
+
+The segments after a map attribute with basic values are the key of a map entry. All remaining segments form the key,
+so keys may contain dots:
+
+```
+labels.color==red
+labels.color=out=(red,blue)
+labels.app.kubernetes.io==web    # key "app.kubernetes.io"
+```
+
+See [Filtering](filtering.md#map-entries) for the semantics. A negated condition (`!=`, `=out=`) does not match
+entities without the entry.
+
+### Value Converter
+
+A `RsqlValueConverter` converts the raw arguments before they are converted to the attribute type, e.g. to normalize
+values in the same way as the stored data. It is not called for arguments with a `*` wildcard, because these are
+`LIKE` patterns:
+
+```java
+@Bean
+public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityManager entityManager ) {
+    return RsqlFilterFactory.of( entityManager, DataRecord.class )
+            .withValueConverter( ( attribute, value ) -> attribute.name().startsWith( "labels." )
+                                                         ? value.toLowerCase()
+                                                         : value );
+}
+```
+
+### Restricting and Mapping Selectors
+
+By default, every attribute path of the root entity can be used as selector, including paths to related entities.
+For a public API, restrict the selectors (or map aliases) with a customized attribute resolver:
+
+```java
+private static final Set<String> SELECTORS = Set.of( "name", "status" );
+
+@Bean
+public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityManager entityManager ) {
+    return RsqlFilterFactory.of( entityManager, DataRecord.class )
+            .withAttributeResolver( jpaResolver -> selector -> {
+                if ( !SELECTORS.contains( selector ) && !selector.startsWith( "labels." ) ) {
+                    throw new IllegalArgumentException( "Unsupported selector: " + selector );
+                }
+                return jpaResolver.resolve( selector );
+            } );
+}
 ```
 
 ## Credits

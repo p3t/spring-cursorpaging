@@ -8,7 +8,8 @@ import io.vigier.cursorpaging.jpa.Filters;
 import io.vigier.cursorpaging.jpa.Order;
 import io.vigier.cursorpaging.jpa.PageRequest;
 import io.vigier.cursorpaging.jpa.QueryBuilder;
-import io.vigier.cursorpaging.jpa.SingleAttribute;
+import io.vigier.cursorpaging.jpa.EntitySegment;
+import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.metamodel.SingularAttribute;
@@ -209,8 +210,8 @@ class SerializerTest {
     @Test
     void shouldSerializePageRequestsWithMultipleAttributes() {
         final var attribute1 = Attribute.of( //
-                SingleAttribute.of( "one", TestEntity.class ), //
-                SingleAttribute.of( "two", Instant.class ) );
+                EntitySegment.of( "one", TestEntity.class ), //
+                EntitySegment.of( "two", Instant.class ) );
         final var attribute2 = Attribute.of( "three", Integer.class );
         final var pageRequest = PageRequest.<TestEntity>create(
                 b -> b.pageSize( 42 ).asc( attribute1 ).desc( attribute2 ) );
@@ -314,10 +315,23 @@ class SerializerTest {
         assertThat( deserializedRequest ).isEqualTo( request );
     }
 
+    @Test
+    void shouldSerializeAndDeserializeFiltersOnMapEntries() {
+        final var color = Attribute.of( MapEntrySegment.of( "labels", "app.color", String.class ) );
+        final var request = PageRequest.<TestEntity>create( b -> b.asc( TestEntity_.name )
+                .filter( Filters.or( Filters.attribute( color ).equalTo( "red" ),
+                        Filters.attribute( color ).notEqualTo( "blue" ) ) ) );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+
+        final var deserializedRequest = serializer.toPageRequest( serializer.toBase64( request ) );
+
+        assertThat( deserializedRequest ).isEqualTo( request );
+    }
+
     private PageRequest<TestEntity> createPageRequest() {
         final var attribute1 = Attribute.of( //
-                SingleAttribute.of( "one", TestEntity.class ), //
-                SingleAttribute.of( "two", Instant.class ) );
+                EntitySegment.of( "one", TestEntity.class ), //
+                EntitySegment.of( "two", Instant.class ) );
         final var attribute2 = Attribute.of( "three", Integer.class );
         return PageRequest.create( b -> b.pageSize( 42 ).asc( attribute1 ).desc( attribute2 ) );
     }
