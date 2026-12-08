@@ -21,9 +21,8 @@
     <mapstruct.version>1.6.3</mapstruct.version>
     <lombok.version>1.18.48</lombok.version>
     <cursorpage.version>0-SNAPSHOT</cursorpage.version>
-    <testcontainers.version>1.19.8</testcontainers.version>
-    <byte-buddy.version>1.18.14</byte-buddy.version>
-    <hibernate.version>7.4.11.Final</hibernate.version>
+    <byte-buddy.version>1.18.17</byte-buddy.version>
+    <hibernate.version>7.4.17.Final</hibernate.version>
     <protobuf-java.version>4.35.1</protobuf-java.version>
     <argLine/>
   </properties>
@@ -139,12 +138,12 @@
     </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
-      <artifactId>postgresql</artifactId>
+      <artifactId>testcontainers-postgresql</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
-      <artifactId>junit-jupiter</artifactId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -217,7 +216,7 @@
       <plugin>
         <groupId>org.jacoco</groupId>
         <artifactId>jacoco-maven-plugin</artifactId>
-        <version>0.8.15</version>
+        <version>0.8.16</version>
         <executions>
           <execution>
             <id>prepare-agent</id>

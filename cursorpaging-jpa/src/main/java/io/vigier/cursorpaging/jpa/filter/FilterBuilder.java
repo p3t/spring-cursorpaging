@@ -168,6 +168,13 @@ public class FilterBuilder {
         return this;
     }
 
+    /**
+     * @return The newly created filter
+     * @throws IllegalStateException when no operation (filter-type) has been specified
+     */
+    // Throwing is the documented contract for a builder without operation; the data-flow analysis cannot see that the
+    // consumer passed to Filter.create(..) sets the operation, so it reports a false positive there.
+    @SuppressWarnings( "javabugs:S6416" )
     public Filter build() {
         if ( filterType == null ) {
             throw new IllegalStateException( "No operation/value specified" );
