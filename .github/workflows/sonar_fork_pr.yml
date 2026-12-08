@@ -22,11 +22,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  Sonar:
+  CheckInput:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name != github.repository
+    permissions:
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      available: ${{ steps.check.outputs.available }}
+    steps:
+      - name: Check whether the build produced Sonar input (not the case if no module changed)
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?name=sonar-build-output" -q '.total_count')"
+          if [[ "$count" -gt 0 ]]; then available=true; else available=false; fi
+          echo "available=${available}" >> "$GITHUB_OUTPUT"
+          echo "Sonar input available: ${available}"
+
+  Sonar:
+    needs: CheckInput
+    if: ${{ needs.CheckInput.outputs.available == 'true' }}
     permissions:
       contents: read
       actions: read     # Download the build output of the triggering run
