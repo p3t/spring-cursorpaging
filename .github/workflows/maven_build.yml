@@ -54,11 +54,31 @@ jobs:
     timeout-minutes: 20
     outputs:
       build_artifacts_id: ${{ steps.BuildArtifactUpload.outputs.artifact-id }}
+      build_scope: ${{ steps.plan.outputs.scope }}
+    env:
+      # Bump to invalidate the module caches, e.g. after changing the JDK or other build tooling
+      MODULE_CACHE_VERSION: v1
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      # Incremental build: the outputs of the library modules and the example project are cached, keyed by
+      # the hash of their inputs. Unchanged modules are restored from the cache instead of being rebuilt, e.g.
+      # - only workflows/docs changed       -> nothing is built, the outputs of the previous build are used
+      # - only the example project changed  -> only the example project is built (against the cached libraries)
+      # - a library module/root pom changed -> everything is built (the example project depends on the libraries)
+      # Release builds always build everything.
+      - name: Compute module cache keys
+        id: keys
+        env:
+          LIBS_HASH: ${{ hashFiles('pom.xml', 'mvnw', '.mvn/**', 'cursorpaging-jpa*/**') }}
+          EXAMPLE_HASH: ${{ hashFiles('cursorpaging-examples/**') }}
+        run: |
+          prefix="modules-${MODULE_CACHE_VERSION}-${RUNNER_OS}"
+          echo "libs=${prefix}-libs-${LIBS_HASH}" >> "$GITHUB_OUTPUT"
+          echo "example=${prefix}-example-${LIBS_HASH}-${EXAMPLE_HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Setup JDK
         uses: actions/setup-java@v6.3.0
@@ -71,19 +91,76 @@ jobs:
           gpg-private-key: ${{ secrets.GPG_SIGNING_KEY }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE  # env-var NAME, not the secret value
 
+      # Restored after 'Setup JDK', as its Maven cache would otherwise overwrite the restored library artifacts
+      - name: Restore library modules from a previous build
+        id: libs_cache
+        if: ${{ !inputs.release_build }}
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{ steps.keys.outputs.libs }}
+          path: &libs_cache_path |
+            ~/.m2/repository/io/vigier/cursorpaging
+            cursorpaging-jpa*/target
+
+      - name: Restore example project from a previous build
+        id: example_cache
+        if: ${{ steps.libs_cache.outputs.cache-hit == 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          key: ${{ steps.keys.outputs.example }}
+          path: &example_cache_path |
+            cursorpaging-examples/webapp-with-maven/target
+
+      - name: Determine what to build
+        id: plan
+        env:
+          LIBS_HIT: ${{ steps.libs_cache.outputs.cache-hit }}
+          EXAMPLE_HIT: ${{ steps.example_cache.outputs.cache-hit }}
+        run: |
+          if [[ "$LIBS_HIT" != "true" ]]; then
+            scope="all"; reason="library modules changed (or release build / no previous build)"
+          elif [[ "$EXAMPLE_HIT" != "true" ]]; then
+            scope="example"; reason="only the example project changed, library modules are restored from a previous build"
+          else
+            scope="none"; reason="no module changed, all outputs are restored from a previous build"
+          fi
+          echo "scope=${scope}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Build scope: ${scope}::${reason}"
+          echo "### Build scope: \`${scope}\` – ${reason}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set version
         if: ${{ inputs.release_build }}
         run: ./mvnw versions:set -DnewVersion="$BUILD_VERSION" -DgenerateBackupPoms=false
 
       - name: Build project, run unit and integration tests
         id: Build
+        if: ${{ steps.plan.outputs.scope != 'none' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
-        run: >
-          ./mvnw -T1C --batch-mode clean install
+          BUILD_SCOPE: ${{ steps.plan.outputs.scope }}
+        run: |
+          if [[ "$BUILD_SCOPE" == "example" ]]; then
+            ./mvnw -T1C --batch-mode -pl cursorpaging-examples/webapp-with-maven clean install
+          else
+            ./mvnw -T1C --batch-mode clean install
+          fi
+
+      - name: Save library modules for later builds
+        if: ${{ !inputs.release_build && steps.plan.outputs.scope == 'all' }}
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.keys.outputs.libs }}
+          path: *libs_cache_path
+
+      - name: Save example project for later builds
+        if: ${{ !inputs.release_build && steps.plan.outputs.scope != 'none' }}
+        uses: actions/cache/save@v6
+        with:
+          key: ${{ steps.keys.outputs.example }}
+          path: *example_cache_path
 
       - name: Upload build output for Sonar scan
-        if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build }}
+        if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build && steps.plan.outputs.scope != 'none' }}
         uses: actions/upload-artifact@v7
         with:
           name: sonar-build-output
@@ -94,7 +171,7 @@ jobs:
           retention-days: 1
 
       - name: Upload sources for Sonar scan of pull requests from forks (see sonar_fork_pr.yml)
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && steps.plan.outputs.scope != 'none' }}
         uses: actions/upload-artifact@v7
         with:
           name: sonar-sources
@@ -135,7 +212,8 @@ jobs:
   Sonar:
     needs: Build
     # Secrets are not available to pull requests from forks; these are scanned by sonar_fork_pr.yml instead.
-    if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Skipped if no module changed (nothing was built, hence nothing new to analyse).
+    if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build && needs.Build.outputs.build_scope != 'none' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
       pull-requests: read
