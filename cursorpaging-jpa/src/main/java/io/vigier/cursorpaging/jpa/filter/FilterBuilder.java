@@ -168,6 +168,10 @@ public class FilterBuilder {
         return this;
     }
 
+    /**
+     * @return The newly created filter
+     * @throws IllegalStateException when no operation (filter-type) has been specified
+     */
     public Filter build() {
         if ( filterType == null ) {
             throw new IllegalStateException( "No operation/value specified" );
