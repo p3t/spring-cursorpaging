@@ -94,7 +94,7 @@ An entry of a map attribute with basic values (e.g. `@ElementCollection Map<Stri
 
 ```java
 void example() {
-    final var color = Attribute.of( MapEntryAttribute.of( "labels", "color", String.class ) );
+  final var color = Attribute.of(MapEntrySegment.of("labels", "color", String.class));
     PageRequest.create( b -> b.asc( DataRecord_.id )
             .filter( Filters.attribute( color ).equalTo( "red" ) ) );
 }
