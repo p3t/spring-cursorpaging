@@ -117,6 +117,15 @@ jobs:
           -Dsonar.branch.name="$SONAR_BRANCH_NAME" -Dsonar.token="$SONAR_TOKEN"
           -Dsonar.projectKey=p3t_spring-cursorpaging
 
+      - name: Add Sonar issues to build summary
+        if: ${{ steps.sonar_scan.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+          SONAR_PROJECT_KEY: p3t_spring-cursorpaging
+          SONAR_BRANCH_NAME: ${{ steps.branch_to_scan.outputs.name }}
+        run: .github/scripts/sonar-summary.sh
+
       - name: Javadoc and sign artifacts
         if: ${{ inputs.release_build }}
         run: ./mvnw -T1C --batch-mode package gpg:sign -Dgpg.signer=bc
