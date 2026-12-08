@@ -160,7 +160,7 @@ jobs:
           name: sonar-build-output
 
       - name: Get Sonar token  # Exports SONAR_TOKEN (valid 30 minutes), run it right before the scan
-        uses: SonarSource/sonarqube-auth-action@v1.2
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad  # v1.2
 
       - name: Sonar scan
         id: sonar_scan
@@ -171,7 +171,7 @@ jobs:
           -Dsonar.branch.name="$SONAR_BRANCH_NAME" -Dsonar.token="$SONAR_TOKEN"
           -Dsonar.projectKey="$SONAR_PROJECT_KEY"
 
-      - name: Add Sonar issues to build summary
+      - name: Check Sonar quality gate and add issues to build summary
         if: ${{ !cancelled() }}
         env:
           SONAR_SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
