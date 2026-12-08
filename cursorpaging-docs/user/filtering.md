@@ -90,11 +90,11 @@ void example() {
 ### Map Entries
 
 An entry of a map attribute with basic values (e.g. `@ElementCollection Map<String, String> labels`) is addressed with
-`SingleAttribute.ofMapEntry( mapAttributeName, key, valueType )`:
+`MapEntrySegment.of( mapAttributeName, key, valueType )`:
 
 ```java
 void example() {
-    final var color = Attribute.of( SingleAttribute.ofMapEntry( "labels", "color", String.class ) );
+    final var color = Attribute.of( MapEntryAttribute.of( "labels", "color", String.class ) );
     PageRequest.create( b -> b.asc( DataRecord_.id )
             .filter( Filters.attribute( color ).equalTo( "red" ) ) );
 }

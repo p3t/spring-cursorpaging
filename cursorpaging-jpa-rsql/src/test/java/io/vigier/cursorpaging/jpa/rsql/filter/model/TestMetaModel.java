@@ -1,15 +1,15 @@
 package io.vigier.cursorpaging.jpa.rsql.filter.model;
 
-import jakarta.persistence.metamodel.MapAttribute;
-import jakarta.persistence.metamodel.Type;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.metamodel.ManagedType;
-import jakarta.persistence.metamodel.Metamodel;
-import jakarta.persistence.metamodel.SingularAttribute;
-import java.time.Instant;
-
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.metamodel.ManagedType;
+import jakarta.persistence.metamodel.MapAttribute;
+import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.SingularAttribute;
+import jakarta.persistence.metamodel.Type;
+import java.time.Instant;
 
 /**
  * Sets up a mocked JPA Metamodel for {@link TestEntity} (with embedded {@link AuditInfo}) that can be used in unit
@@ -21,11 +21,10 @@ public class TestMetaModel {
     private final Metamodel metamodel;
     private final ManagedType<TestEntity> entityType;
 
-    @SuppressWarnings( "unchecked" )
     private TestMetaModel() {
         this.entityManager = mock( EntityManager.class );
         this.metamodel = mock( Metamodel.class );
-        this.entityType = mock( ManagedType.class );
+        this.entityType = mock();
 
         lenient().when( entityManager.getMetamodel() )
                 .thenReturn( metamodel );
@@ -37,7 +36,7 @@ public class TestMetaModel {
 
         // Embedded 'auditInfo' and its nested attributes
         mockAttribute( entityType, "auditInfo", AuditInfo.class );
-        final ManagedType<AuditInfo> auditInfoType = mock( ManagedType.class );
+        final ManagedType<AuditInfo> auditInfoType = mock();
         lenient().when( metamodel.managedType( AuditInfo.class ) )
                 .thenReturn( auditInfoType );
         mockAttribute( auditInfoType, "createdAt", Instant.class );
@@ -68,10 +67,10 @@ public class TestMetaModel {
 
     // -- internal helper --
 
-    @SuppressWarnings( "unchecked" )
+    @SuppressWarnings({"unchecked", "rawtypes"}) // unchecked cast of attr to MapAttribute
     private static <X> void mockMapAttribute( final ManagedType<X> managedType, final String name ) {
-        final MapAttribute<X, String, String> attr = mock( MapAttribute.class );
-        final Type<String> elementType = mock( Type.class );
+        final MapAttribute<X, String, String> attr = mock();
+        final Type<String> elementType = mock();
         lenient().when( attr.getName() )
                 .thenReturn( name );
         lenient().when( attr.getElementType() )
@@ -84,7 +83,7 @@ public class TestMetaModel {
                 .thenReturn( (MapAttribute) attr );
     }
 
-    @SuppressWarnings( "unchecked" )
+    @SuppressWarnings({"unchecked", "rawtypes"}) // unchecked cast of attr and javaType
     private static <X> void mockAttribute( final ManagedType<X> managedType, final String name,
             final Class<?> javaType ) {
         final SingularAttribute<X, ?> attr = mock( SingularAttribute.class );

@@ -97,11 +97,12 @@ In the arguments of `==` and `!=` on **string** attributes, `*` acts as a wildca
 | `name==*ohn*`   | `name LIKE '%ohn%'`          |
 | `name!=Jo*`     | `name NOT LIKE 'Jo%'`        |
 | `name==Jo\*hn`  | `name = 'Jo*hn'` (escaped)   |
+| `name==10%_*`   | `name LIKE '10\%\_%' ESCAPE '\'` |
 
 Notes:
 
 - Wildcards are only interpreted for `==` and `!=`, not for `=in=` / `=out=`, and only for `String` attributes.
-- `%` and `_` are passed through to the SQL `LIKE` unchanged and therefore keep their SQL wildcard meaning.
+- In `LIKE` patterns, `%`, `_` and `\` are escaped (with `\` as `LIKE` escape character) and therefore match literally.
 
 ### Semantics of the negating operators
 

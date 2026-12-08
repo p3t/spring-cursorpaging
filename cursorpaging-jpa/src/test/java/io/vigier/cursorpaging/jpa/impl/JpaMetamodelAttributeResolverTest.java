@@ -1,6 +1,6 @@
 package io.vigier.cursorpaging.jpa.impl;
 
-import io.vigier.cursorpaging.jpa.SingleAttribute;
+import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.util.Map;
@@ -39,11 +39,10 @@ class JpaMetamodelAttributeResolverTest {
 
     private JpaMetamodelAttributeResolver resolver;
 
-    @SuppressWarnings( "unchecked" )
     @BeforeEach
     void setUp() {
         final Metamodel metamodel = mock( Metamodel.class );
-        final ManagedType<TestEntity> entityType = mock( ManagedType.class );
+        final ManagedType<TestEntity> entityType = mock();
 
         // Root entity attributes
         mockAttribute( entityType, "name", String.class );
@@ -53,7 +52,7 @@ class JpaMetamodelAttributeResolverTest {
         mockMapAttribute( entityType, "audits", AuditInfo.class, Type.PersistenceType.EMBEDDABLE );
 
         // Embedded AuditInfo attributes
-        final ManagedType<AuditInfo> auditInfoType = mock( ManagedType.class );
+        final ManagedType<AuditInfo> auditInfoType = mock();
         lenient().when( metamodel.managedType( AuditInfo.class ) )
                 .thenReturn( auditInfoType );
         mockAttribute( auditInfoType, "createdAt", Instant.class );
@@ -118,7 +117,7 @@ class JpaMetamodelAttributeResolverTest {
         assertThat( attribute.name() ).isEqualTo( "labels.color" );
         assertThat( attribute.type() ).isEqualTo( String.class );
         assertThat( attribute.isMapEntry() ).isTrue();
-        assertThat( attribute.attributes() ).containsExactly( SingleAttribute.ofMapEntry( "labels", "color",
+        assertThat( attribute.attributes() ).containsExactly( MapEntrySegment.of( "labels", "color",
                 String.class ) );
     }
 
@@ -128,8 +127,8 @@ class JpaMetamodelAttributeResolverTest {
 
         assertThat( attribute.name() ).isEqualTo( "labels.app.kubernetes.io" );
         assertThat( attribute.attributes()
-                .getFirst()
-                .mapKey() ).isEqualTo( "app.kubernetes.io" );
+                .getFirst() ).isInstanceOfSatisfying( MapEntrySegment.class,
+                a -> assertThat( a.mapKey() ).isEqualTo( "app.kubernetes.io" ) );
     }
 
     @Test
@@ -142,7 +141,7 @@ class JpaMetamodelAttributeResolverTest {
     void shouldThrowForUnknownAttribute() {
         // ManagedType.getAttribute() throws IllegalArgumentException for unknown attributes.
         // In this mock setup, getAttribute("nonExistent") is not configured, so it returns null,
-        // which causes a NullPointerException in SingleAttribute.of(). In a real JPA Metamodel,
+        // which causes a NullPointerException in EntityAttribute.of(). In a real JPA Metamodel,
         // the IllegalArgumentException would be thrown by getAttribute() itself.
         assertThatThrownBy( () -> resolver.resolve( "nonExistent" ) ).isInstanceOfAny( IllegalArgumentException.class,
                 NullPointerException.class );
@@ -151,7 +150,7 @@ class JpaMetamodelAttributeResolverTest {
     @Test
     void shouldCreateResolverFromEntityClass() {
         final Metamodel metamodel = mock( Metamodel.class );
-        @SuppressWarnings( "unchecked" ) final ManagedType<TestEntity> entityType = mock( ManagedType.class );
+        final ManagedType<TestEntity> entityType = mock();
         lenient().when( metamodel.managedType( TestEntity.class ) )
                 .thenReturn( entityType );
         mockAttribute( entityType, "name", String.class );
@@ -165,19 +164,20 @@ class JpaMetamodelAttributeResolverTest {
 
     // -- helper --
 
-    @SuppressWarnings( "unchecked" )
     private static <X> void mockMapAttribute( final ManagedType<X> managedType, final String name,
             final Class<?> valueType, final Type.PersistenceType valuePersistenceType ) {
-        final MapAttribute<X, String, Object> attr = mock( MapAttribute.class );
-        final Type<Object> elementType = mock( Type.class );
+        final MapAttribute<X, String, Object> attr = mock();
+        final Type<Object> elementType = mock();
         lenient().when( attr.getName() )
                 .thenReturn( name );
-        lenient().when( attr.getJavaType() )
-                .thenReturn( (Class) Map.class );
+        lenient().doReturn( Map.class )
+                .when( attr )
+                .getJavaType();
         lenient().when( attr.getElementType() )
                 .thenReturn( elementType );
-        lenient().when( elementType.getJavaType() )
-                .thenReturn( (Class) valueType );
+        lenient().doReturn( valueType )
+                .when( elementType )
+                .getJavaType();
         lenient().when( elementType.getPersistenceType() )
                 .thenReturn( valuePersistenceType );
         lenient().doReturn( attr )
@@ -187,7 +187,7 @@ class JpaMetamodelAttributeResolverTest {
     
     private static <X, T> void mockAttribute( final ManagedType<X> managedType, final String name,
             final Class<T> javaType ) {
-        final SingularAttribute<X, T> attr = mock( SingularAttribute.class );
+        final SingularAttribute<X, T> attr = mock();
         lenient().when( attr.getName() )
                 .thenReturn( name );
         lenient().when( attr.getJavaType() )

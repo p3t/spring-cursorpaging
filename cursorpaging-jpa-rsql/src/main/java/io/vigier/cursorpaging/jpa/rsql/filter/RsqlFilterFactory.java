@@ -35,12 +35,12 @@ public final class RsqlFilterFactory<T> {
     private final AttributeResolver attributeResolver;
     private final RsqlValueConverter valueConverter;
 
-    public RsqlFilterFactory( final EntityManager entityManager, final ManagedType<T> rootType ) {
-        this( new JpaMetamodelAttributeResolver( entityManager.getMetamodel(), rootType ), RsqlValueConverter.IDENTITY );
+    public static <T> RsqlFilterFactory<T> of( final EntityManager entityManager, final ManagedType<T> rootType ) {
+        return new RsqlFilterFactory<>( new JpaMetamodelAttributeResolver( entityManager.getMetamodel(), rootType ), RsqlValueConverter.IDENTITY );
     }
 
     public static <T> RsqlFilterFactory<T> of( final EntityManager entityManager, final Class<T> entityType ) {
-        return new RsqlFilterFactory<>( entityManager, entityManager.getMetamodel().managedType( entityType ) );
+        return  RsqlFilterFactory.of( entityManager, entityManager.getMetamodel().managedType( entityType ) );
     }
 
     /**

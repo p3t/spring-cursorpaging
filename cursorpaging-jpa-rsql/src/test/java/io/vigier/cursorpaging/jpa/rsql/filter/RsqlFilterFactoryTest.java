@@ -32,7 +32,7 @@ class RsqlFilterFactoryTest {
     @BeforeEach
     void setUp() {
         final var metaModel = TestMetaModel.init();
-        factory = new RsqlFilterFactory<>( metaModel.entityManager(), metaModel.entityType() );
+        factory = RsqlFilterFactory.of( metaModel.entityManager(), metaModel.entityType() );
     }
 
     // -- parameterized: RSQL expression → expected attribute name, type, operation, values ---------
@@ -65,6 +65,10 @@ class RsqlFilterFactoryTest {
                 Arguments.of( "name!=Jo*", "name", String.class, FilterType.NOT_LIKE, List.of( "Jo%" ) ),
                 // an escaped asterisk stays a literal one
                 Arguments.of( "name==Jo\\*hn", "name", String.class, FilterType.EQUAL_TO, List.of( "Jo*hn" ) ),
+                // SQL LIKE special characters are escaped
+                Arguments.of( "name==10%_off\\path*", "name", String.class, FilterType.LIKE,
+                        List.of( "10\\%\\_off\\\\path%" ) ),
+                Arguments.of( "name==Jo\\*hn*", "name", String.class, FilterType.LIKE, List.of( "Jo*hn%" ) ),
                 // map entries
                 Arguments.of( "labels.color==red", "labels.color", String.class, FilterType.EQUAL_TO,
                         List.of( "red" ) ),

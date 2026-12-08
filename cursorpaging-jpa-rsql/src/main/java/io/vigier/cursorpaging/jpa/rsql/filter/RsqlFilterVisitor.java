@@ -37,6 +37,7 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
     private static final char WILDCARD = '*';
     private static final char ESCAPE = '\\';
     private static final char SQL_WILDCARD = '%';
+    private static final char SQL_SINGLE_CHAR_WILDCARD = '_';
     private static final String ESCAPED_WILDCARD = "" + ESCAPE + WILDCARD;
 
     private static final Map<ComparisonOperator, FilterType> OPERATOR_MAP = Map.of( //
@@ -164,8 +165,9 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
 
     /**
      * Translates an RSQL argument into an SQL {@code LIKE} pattern: an unescaped {@code *} becomes {@code %}, a
-     * {@code \*} becomes a literal {@code *}. Note that {@code %} and {@code _} are passed through unchanged and
-     * therefore keep their SQL wildcard meaning.
+     * {@code \*} becomes a literal {@code *}. The SQL special characters {@code %}, {@code _} and {@code \} are
+     * escaped with {@code \} (the escape character used by {@code CriteriaQueryBuilder#isLike}), so they match
+     * literally.
      *
      * @param argument the RSQL argument
      * @return the LIKE pattern
@@ -179,6 +181,8 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
                 pattern.append( argument.charAt( ++i ) );
             } else if ( c == WILDCARD ) {
                 pattern.append( SQL_WILDCARD );
+            } else if ( c == SQL_WILDCARD || c == SQL_SINGLE_CHAR_WILDCARD || c == ESCAPE ) {
+                pattern.append( ESCAPE ).append( c );
             } else {
                 pattern.append( c );
             }

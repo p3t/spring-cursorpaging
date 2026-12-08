@@ -2,7 +2,9 @@ package io.vigier.cursorpaging.jpa.impl;
 
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.AttributeResolver;
-import io.vigier.cursorpaging.jpa.SingleAttribute;
+import io.vigier.cursorpaging.jpa.AttributeSegment;
+import io.vigier.cursorpaging.jpa.EntitySegment;
+import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Metamodel;
@@ -61,7 +63,7 @@ public class JpaMetamodelAttributeResolver implements AttributeResolver {
     @Override
     public Attribute resolve( final String name ) {
         final var segments = name.split( "\\." );
-        final List<SingleAttribute> path = new ArrayList<>( segments.length );
+        final List<AttributeSegment> path = new ArrayList<>( segments.length );
         var currentType = rootType;
 
         for ( int i = 0; i < segments.length; i++ ) {
@@ -70,26 +72,26 @@ public class JpaMetamodelAttributeResolver implements AttributeResolver {
                 path.add( toMapEntry( mapAttribute, segments, i + 1 ) );
                 break;
             }
-            path.add( SingleAttribute.of( jpaAttribute ) );
+            path.add( EntitySegment.of( jpaAttribute ) );
 
             if ( i < segments.length - 1 ) {
                 currentType = metamodel.managedType( jpaAttribute.getJavaType() );
             }
         }
-        return Attribute.of( path.toArray( SingleAttribute[]::new ) );
+        return Attribute.of( path.toArray( AttributeSegment[]::new ) );
     }
 
     /**
      * The segments after a map attribute are the key of the map entry, so keys may contain dots.
      */
-    private static SingleAttribute toMapEntry( final MapAttribute<?, ?, ?> mapAttribute, final String[] segments,
+    private static MapEntrySegment toMapEntry( final MapAttribute<?, ?, ?> mapAttribute, final String[] segments,
             final int keyStart ) {
         if ( mapAttribute.getElementType().getPersistenceType() != Type.PersistenceType.BASIC ) {
             throw new IllegalArgumentException(
                     "Map attribute %s must have basic values to address an entry".formatted( mapAttribute.getName() ) );
         }
         final var mapKey = String.join( ".", Arrays.copyOfRange( segments, keyStart, segments.length ) );
-        return SingleAttribute.ofMapEntry( mapAttribute.getName(), mapKey,
+        return MapEntrySegment.of( mapAttribute.getName(), mapKey,
                 mapAttribute.getElementType().getJavaType() );
     }
 }
