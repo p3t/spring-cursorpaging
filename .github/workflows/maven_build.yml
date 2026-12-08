@@ -61,7 +61,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup JDK
-        uses: actions/setup-java@v6.1.0
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 25
@@ -151,7 +151,7 @@ jobs:
           fetch-depth: 0  # Full history is needed by Sonar for blame information
 
       - name: Setup JDK
-        uses: actions/setup-java@v6.1.0
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 25
