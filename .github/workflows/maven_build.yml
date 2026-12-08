@@ -71,13 +71,6 @@ jobs:
           gpg-private-key: ${{ secrets.GPG_SIGNING_KEY }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE  # env-var NAME, not the secret value
 
-      - name: Cache SonarQube packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
-
       - name: Set version
         if: ${{ inputs.release_build }}
         run: ./mvnw versions:set -DnewVersion="$BUILD_VERSION" -DgenerateBackupPoms=false
@@ -86,45 +79,18 @@ jobs:
         id: Build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
-          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
         run: >
           ./mvnw -T1C --batch-mode clean install
 
-      - name: Define branch name where the scan results are added to in Sonarcloud
+      - name: Upload build output for Sonar scan
         if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build }}
-        id: branch_to_scan
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          REF_NAME: ${{ github.ref_name }}
-          EVENT_NAME: ${{ github.event_name }}
-          BRANCH_TO_SCAN: ${{ github.head_ref || github.ref_name }}
-        run: |
-          echo "github.head_ref - pull request: $HEAD_REF"
-          echo "github.ref_name - push        : $REF_NAME"
-          echo "event                         : $EVENT_NAME"
-          echo "branch name to scan           : $BRANCH_TO_SCAN"
-          echo "name=$BRANCH_TO_SCAN" >> "$GITHUB_OUTPUT"
-
-      - name: Sonar scan
-        if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build }}
-        id: sonar_scan
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
-          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
-          SONAR_BRANCH_NAME: ${{ steps.branch_to_scan.outputs.name }}
-        run: >
-          ./mvnw --batch-mode -ntp --no-snapshot-updates org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
-          -Dsonar.branch.name="$SONAR_BRANCH_NAME" -Dsonar.token="$SONAR_TOKEN"
-          -Dsonar.projectKey=p3t_spring-cursorpaging
-
-      - name: Add Sonar issues to build summary
-        if: ${{ steps.sonar_scan.outcome == 'success' }}
-        continue-on-error: true
-        env:
-          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
-          SONAR_PROJECT_KEY: p3t_spring-cursorpaging
-          SONAR_BRANCH_NAME: ${{ steps.branch_to_scan.outputs.name }}
-        run: .github/scripts/sonar-summary.sh
+        uses: actions/upload-artifact@v7
+        with:
+          name: sonar-build-output
+          path: |
+            ./**/target/
+            !./**/target/*.jar
+          retention-days: 1
 
       - name: Javadoc and sign artifacts
         if: ${{ inputs.release_build }}
@@ -154,3 +120,57 @@ jobs:
             ./README.md
             ./cursorpaging-docs/user/*.md
           retention-days: 10
+
+  Sonar:
+    needs: Build
+    if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build }}
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SONAR_PROJECT_KEY: p3t_spring-cursorpaging
+      SONAR_BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # Full history is needed by Sonar for blame information
+
+      - name: Setup JDK
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: 'maven'
+          cache-dependency-path: '**/pom.xml'
+
+      - name: Cache SonarQube packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: Download build output
+        uses: actions/download-artifact@v8
+        with:
+          name: sonar-build-output
+
+      - name: Sonar scan
+        id: sonar_scan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+        run: >
+          ./mvnw --batch-mode -ntp --no-snapshot-updates org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          -Dsonar.branch.name="$SONAR_BRANCH_NAME" -Dsonar.token="$SONAR_TOKEN"
+          -Dsonar.projectKey="$SONAR_PROJECT_KEY"
+
+      - name: Add Sonar issues to build summary
+        if: ${{ !cancelled() && steps.sonar_scan.outcome != 'skipped' }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+          SONAR_SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
+        run: .github/scripts/sonar-summary.sh
