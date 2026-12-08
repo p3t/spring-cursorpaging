@@ -12,7 +12,8 @@ name: 'Sonar scan (pull requests from forks)'
 
 on:
   workflow_run:
-    workflows: [ '[ Start ] Build Project (Java/Maven)' ]
+    # The names are glob patterns: '[' and ']' must be escaped, otherwise the workflow fails to start (startup_failure)
+    workflows: [ '\[ Start \] Build Project (Java/Maven)' ]
     types: [ completed ]
 
 permissions: {}
