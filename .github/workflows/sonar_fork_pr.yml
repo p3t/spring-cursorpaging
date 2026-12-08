@@ -1,0 +1,125 @@
+name: 'Sonar scan (pull requests from forks)'
+
+# Pull requests from forks get no secrets, so their build cannot run the Sonar scan. This workflow runs
+# after their build in the context of this repository (with secrets) and scans the uploaded build output.
+#
+# SECURITY: the code of the pull request is untrusted and must never be executed here. Hence:
+# - Maven/scripts only run from the trusted default-branch checkout (workspace root), never from ./pr
+# - the standalone scanner is used with trusted settings (.github/sonar/fork-pr.properties)
+# - SONAR_TOKEN is only exposed to the scan and summary steps
+
+on:
+  workflow_run:
+    workflows: [ '[ Start ] Build Project (Java/Maven)' ]
+    types: [ completed ]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  Sonar:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
+    permissions:
+      contents: read
+      actions: read     # Download the build output of the triggering run
+      statuses: write   # Report the result on the commit of the pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SONAR_PROJECT_KEY: p3t_spring-cursorpaging
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout trusted code (default branch)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout pull request code (untrusted, analysed only)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.event.workflow_run.head_repository.full_name }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: pr
+          fetch-depth: 0  # Full history is needed by Sonar for blame information
+          persist-credentials: false
+
+      - name: Download build output of the pull request
+        uses: actions/download-artifact@v8
+        with:
+          name: sonar-build-output
+          path: pr
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Setup JDK
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: 'maven'
+          cache-dependency-path: 'pom.xml'
+
+      - name: Resolve libraries (trusted pom of the default branch)
+        run: |
+          ./mvnw --batch-mode -ntp -q dependency:build-classpath -Dmdep.outputFile=target/classpath.txt
+          libs="$(find . -path ./pr -prune -o -name classpath.txt -path '*/target/*' -print0 \
+            | xargs -0 cat | tr ':' '\n' | grep -v '^$' | sort -u | paste -sd, -)"
+          echo "SONAR_JAVA_LIBRARIES=${libs}" >> "$GITHUB_ENV"
+
+      - name: Determine Sonar branch name
+        env:
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # Prefixed to not collide with branches of this repository; sanitized as it is user controlled
+          name="$(printf 'fork/%s/%s' "$HEAD_OWNER" "$HEAD_BRANCH" | tr -c 'A-Za-z0-9._/-' '-')"
+          echo "SONAR_BRANCH_NAME=${name}" >> "$GITHUB_ENV"
+          echo "Sonar branch: ${name}"
+
+      - name: Mark Sonar scan as pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >
+          gh api --silent "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}"
+          -f state=pending -f context="Sonar (fork)" -f description="Sonar scan running" -f target_url="$RUN_URL"
+
+      - name: Sonar scan
+        id: sonar_scan
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16  # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+        with:
+          projectBaseDir: pr
+          args: >
+            -Dproject.settings=${{ github.workspace }}/.github/sonar/fork-pr.properties
+            -Dsonar.working.directory=${{ runner.temp }}/scannerwork
+            -Dsonar.branch.name=${{ env.SONAR_BRANCH_NAME }}
+            -Dsonar.java.jdkHome=${{ env.JAVA_HOME }}
+            -Dsonar.java.libraries=${{ env.SONAR_JAVA_LIBRARIES }}
+            -Dsonar.java.test.libraries=${{ env.SONAR_JAVA_LIBRARIES }}
+
+      - name: Check Sonar quality gate and add issues to build summary
+        id: sonar_summary
+        if: ${{ !cancelled() }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
+          SONAR_SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
+          SONAR_REPORT_TASK: ${{ runner.temp }}/scannerwork/report-task.txt
+        run: .github/scripts/sonar-summary.sh
+
+      - name: Report Sonar result on the pull request commit
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ steps.sonar_scan.outcome == 'success' && steps.sonar_summary.outcome == 'success' && 'success' || 'failure' }}
+        run: >
+          gh api --silent "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}"
+          -f state="$RESULT" -f context="Sonar (fork)" -f description="Sonar scan: ${RESULT}" -f target_url="$RUN_URL"
