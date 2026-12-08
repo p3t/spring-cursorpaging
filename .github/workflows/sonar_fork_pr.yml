@@ -69,9 +69,12 @@ jobs:
 
       - name: Resolve libraries (trusted pom of the default branch)
         run: |
-          ./mvnw --batch-mode -ntp -q dependency:build-classpath -Dmdep.outputFile=target/classpath.txt
+          # 'compile' lets the reactor resolve the sibling modules (0-SNAPSHOT, not in any repository) to their
+          # target/classes; these (trusted, default branch) classes are not libraries and are filtered out below.
+          # awk 1: the classpath files have no trailing newline, cat would join the last and first entries
+          ./mvnw --batch-mode -ntp -q compile dependency:build-classpath -Dmdep.outputFile=target/classpath.txt
           libs="$(find . -path ./pr -prune -o -name classpath.txt -path '*/target/*' -print0 \
-            | xargs -0 cat | tr ':' '\n' | grep -v '^$' | sort -u | paste -sd, -)"
+            | xargs -0 awk 1 | tr ':' '\n' | grep -v '^$' | grep -v "^${GITHUB_WORKSPACE}/" | sort -u | paste -sd, -)"
           echo "SONAR_JAVA_LIBRARIES=${libs}" >> "$GITHUB_ENV"
 
       - name: Determine Sonar branch name
@@ -109,7 +112,7 @@ jobs:
 
       - name: Check Sonar quality gate and add issues to build summary
         id: sonar_summary
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.SONAR_BRANCH_NAME != '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
           SONAR_SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
