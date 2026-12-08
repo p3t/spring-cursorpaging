@@ -90,6 +90,17 @@ jobs:
           path: |
             ./**/target/
             !./**/target/*.jar
+            !./**/target/sonar/
+          retention-days: 1
+
+      - name: Upload sources for Sonar scan of pull requests from forks (see sonar_fork_pr.yml)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sonar-sources
+          path: |
+            ./**/src/
+            !./**/target/
           retention-days: 1
 
       - name: Javadoc and sign artifacts
@@ -123,11 +134,11 @@ jobs:
 
   Sonar:
     needs: Build
-    if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build }}
+    # Secrets are not available to pull requests from forks; these are scanned by sonar_fork_pr.yml instead.
+    if: ${{ github.actor != 'dependabot[bot]' && !inputs.release_build && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
       pull-requests: read
-      id-token: write  # Secretless Sonar analysis: exchange the GitHub OIDC token for a short-lived Sonar token
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -159,13 +170,11 @@ jobs:
         with:
           name: sonar-build-output
 
-      - name: Get Sonar token  # Exports SONAR_TOKEN (valid 30 minutes), run it right before the scan
-        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad  # v1.2
-
       - name: Sonar scan
         id: sonar_scan
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
         run: >
           ./mvnw --batch-mode -ntp --no-snapshot-updates org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
           -Dsonar.branch.name="$SONAR_BRANCH_NAME" -Dsonar.token="$SONAR_TOKEN"
@@ -174,5 +183,6 @@ jobs:
       - name: Check Sonar quality gate and add issues to build summary
         if: ${{ !cancelled() }}
         env:
+          SONAR_TOKEN: ${{ secrets.SONARCLOUD_TOKEN }}
           SONAR_SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
         run: .github/scripts/sonar-summary.sh

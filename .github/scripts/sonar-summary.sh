@@ -30,6 +30,11 @@ fi
 # The scanner only uploads the report; wait until SonarCloud has processed it.
 if [[ -f "$SONAR_REPORT_TASK" ]]; then
   ce_task_url="$(grep '^ceTaskUrl=' "$SONAR_REPORT_TASK" | cut -d= -f2-)"
+  # Never send the token anywhere but the Sonar host (the report file may come from an untrusted build).
+  if [[ "$ce_task_url" != "${SONAR_HOST_URL}/"* ]]; then
+    echo "::error::Unexpected ceTaskUrl '${ce_task_url}' in ${SONAR_REPORT_TASK}"
+    exit 1
+  fi
   status="PENDING"
   for _ in $(seq 1 60); do
     status="$(curl "${curl_args[@]}" "$ce_task_url" | jq -r '.task.status')"
