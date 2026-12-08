@@ -17,7 +17,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -37,14 +37,14 @@ class ExampleWebApplicationTests {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer<?> postgresqlContainer = postgresContainer();
+    static PostgreSQLContainer postgresqlContainer = postgresContainer();
 
     @Autowired
     private MockMvc mockMvc;
 
     @SneakyThrows
-    private static PostgreSQLContainer<?> postgresContainer() {
-        final PostgreSQLContainer<?> container = new PostgreSQLContainer<>(
+    private static PostgreSQLContainer postgresContainer() {
+        final PostgreSQLContainer container = new PostgreSQLContainer(
                 DockerImageName.parse( "postgres:latest" ) );
         container.start();
         log.info( "PostgreSQL exposed ports: {}", container.getExposedPorts() );
@@ -54,7 +54,7 @@ class ExampleWebApplicationTests {
     }
 
     @Retryable( includes = SQLException.class, maxRetries = 5, delay = 1000 )
-    private static void waitForConnectionReady( final PostgreSQLContainer<?> container ) throws SQLException {
+    private static void waitForConnectionReady( final PostgreSQLContainer container ) throws SQLException {
         final String jdbcUrl = container.getJdbcUrl();
         try ( final Connection con = container.createConnection( jdbcUrl.substring( jdbcUrl.indexOf( '?' ) ) ) ) {
             if ( !con.isValid( 1000 ) ) {
