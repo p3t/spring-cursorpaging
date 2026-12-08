@@ -93,6 +93,16 @@ jobs:
             !./**/target/sonar/
           retention-days: 1
 
+      - name: Upload sources for Sonar scan of pull requests from forks (see sonar_fork_pr.yml)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sonar-sources
+          path: |
+            ./**/src/
+            !./**/target/
+          retention-days: 1
+
       - name: Javadoc and sign artifacts
         if: ${{ inputs.release_build }}
         run: ./mvnw -T1C --batch-mode package gpg:sign -Dgpg.signer=bc

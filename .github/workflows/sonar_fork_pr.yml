@@ -4,6 +4,8 @@ name: 'Sonar scan (pull requests from forks)'
 # after their build in the context of this repository (with secrets) and scans the uploaded build output.
 #
 # SECURITY: the code of the pull request is untrusted and must never be executed here. Hence:
+# - the fork is never checked out; its sources and build output are only downloaded as data artifacts
+#   (no .git directory, so SCM/blame is disabled) from the unprivileged build into ./pr
 # - Maven/scripts only run from the trusted default-branch checkout (workspace root), never from ./pr
 # - the standalone scanner is used with trusted settings (.github/sonar/fork-pr.properties)
 # - SONAR_TOKEN is only exposed to the scan and summary steps
@@ -40,14 +42,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout pull request code (untrusted, analysed only)
-        uses: actions/checkout@v7
+      - name: Download sources of the pull request (untrusted, analysed only)
+        uses: actions/download-artifact@v8
         with:
-          repository: ${{ github.event.workflow_run.head_repository.full_name }}
-          ref: ${{ github.event.workflow_run.head_sha }}
+          name: sonar-sources
           path: pr
-          fetch-depth: 0  # Full history is needed by Sonar for blame information
-          persist-credentials: false
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
       - name: Download build output of the pull request
         uses: actions/download-artifact@v8
