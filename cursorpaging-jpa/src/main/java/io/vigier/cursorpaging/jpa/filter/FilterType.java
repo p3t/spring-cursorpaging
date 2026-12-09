@@ -4,9 +4,10 @@ import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.Filter;
 import io.vigier.cursorpaging.jpa.QueryBuilder;
 import jakarta.persistence.criteria.Predicate;
-import java.util.List;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+
+import java.util.List;
 
 @RequiredArgsConstructor
 @Getter
@@ -15,7 +16,9 @@ public enum FilterType implements FilterOperation {
     EQUAL_TO( FilterType::equalTo ),
     /**
      * Negation of {@link #EQUAL_TO}: with a single value a {@code <> value}, with multiple values a
-     * {@code not in (values)} condition (mirroring the {@code EQUAL_TO}/{@code in} handling).
+     * {@code not in (values)} condition (mirroring the {@code EQUAL_TO}/{@code in} handling). For an attribute of a
+     * collection (e.g. {@code tags.name}) it matches the entities without any element with one of the values (see
+     * {@link QueryBuilder#noneMatch}).
      */
     NOT_EQUAL_TO( FilterType::notEqualTo ),
     GREATER_THAN( FilterType::greaterThan ),
@@ -24,7 +27,9 @@ public enum FilterType implements FilterOperation {
     LESS_THAN_OR_EQUAL_TO( FilterType::lessThanOrEqualTo ),
     LIKE( FilterType::like ),
     /**
-     * Negation of {@link #LIKE}: matches when the attribute is like none of the given patterns.
+     * Negation of {@link #LIKE}: matches when the attribute is like none of the given patterns. For an attribute of a
+     * collection it matches the entities without any element like one of the patterns (see
+     * {@link QueryBuilder#noneMatch}).
      */
     NOT_LIKE( FilterType::notLike ),
     ALWAYS( FilterType::always ) {
@@ -86,12 +91,12 @@ public enum FilterType implements FilterOperation {
 
     private static Predicate notEqualTo( final QueryBuilder qb, final Attribute attribute,
             final List<? extends Comparable<?>> values ) {
-        return qb.cb().not( equalTo( qb, attribute, values ) );
+        return qb.noneMatch( attribute, q -> equalTo( q, attribute, values ) );
     }
 
     private static Predicate notLike( final QueryBuilder qb, final Attribute attribute,
             final List<? extends Comparable<?>> values ) {
-        return qb.cb().not( like( qb, attribute, values ) );
+        return qb.noneMatch( attribute, q -> like( q, attribute, values ) );
     }
 
     private static Predicate like( final QueryBuilder qb, final Attribute attribute,

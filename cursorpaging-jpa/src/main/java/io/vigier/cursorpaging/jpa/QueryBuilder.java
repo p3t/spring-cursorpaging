@@ -7,6 +7,7 @@ import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Queries required by the cursor paging.
@@ -107,6 +108,26 @@ public interface QueryBuilder {
 
 
     Predicate isNull( final Attribute attribute );
+
+    /**
+     * Get a predicate which matches if no value of the attribute matches the condition, i.e. the negation of the
+     * condition for all values of the attribute.
+     * <p>
+     * If the attribute path traverses a collection (e.g. {@code tags.name}, see
+     * {@link Attribute#hasCollectionInPath()}), the attribute has several values per entity, and a plain {@code NOT}
+     * of the condition would match entities with <em>some</em> other value. In this
+     * case the condition is evaluated in a correlated {@code NOT EXISTS} subquery, so that the predicate matches
+     * entities without any matching value, including entities with an empty collection. Otherwise, it is
+     * {@code NOT condition}.
+     *
+     * @param attribute the attribute the condition applies to
+     * @param condition creates the (positive) condition with the given query builder, which must be used to create
+     *                  the predicates of the attribute
+     * @return the created predicate
+     */
+    default Predicate noneMatch( final Attribute attribute, final Function<QueryBuilder, Predicate> condition ) {
+        return cb().not( condition.apply( this ) );
+    }
 
     /**
      * Evaluated always to true or false depending on the given (boolean) value

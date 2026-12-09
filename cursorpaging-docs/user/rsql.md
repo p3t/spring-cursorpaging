@@ -110,6 +110,10 @@ Notes:
 value it becomes `<> value`, with several values a `not in (…)` condition. As in SQL, rows where the attribute is
 `NULL` do **not** match a negated condition.
 
+On a path through a collection (e.g. `tags.name`), a negated condition means "no element matches": `tags.name!=red`
+and `tags.name=out=(red,blue)` match the entities without such a tag, including entities without any tag (see
+[Filtering](filtering.md#to-many-relationships)). The same applies to `!=` with a wildcard (`tags.name!=re*`).
+
 ### Dotted Paths
 
 Paths are resolved through the JPA metamodel, e.g.:
@@ -117,6 +121,8 @@ Paths are resolved through the JPA metamodel, e.g.:
 ```
 auditInfo.createdAt=gt=2024-01-01T00:00:00Z
 ```
+
+A segment after a collection attribute addresses an attribute of its elements, e.g. `tags.name==red`.
 
 ### Map Entries
 

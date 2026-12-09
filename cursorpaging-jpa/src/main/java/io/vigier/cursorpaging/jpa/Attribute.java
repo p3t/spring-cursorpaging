@@ -1,14 +1,8 @@
 package io.vigier.cursorpaging.jpa;
 
 import jakarta.annotation.Nullable;
-import jakarta.persistence.criteria.CriteriaBuilder;
-import jakarta.persistence.criteria.Expression;
-import jakarta.persistence.criteria.From;
-import jakarta.persistence.criteria.JoinType;
-import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.*;
 import jakarta.persistence.metamodel.SingularAttribute;
-import java.util.Arrays;
-import java.util.List;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.core.convert.support.DefaultConversionService;
+
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Attributes are used to describe a property of an entity which is used within
@@ -173,6 +170,18 @@ public class Attribute {
     }
 
     /**
+     * Check if the path of this attribute traverses a collection, i.e. if a segment except the last one
+     * {@linkplain AttributeSegment#isCollection() is a collection} (e.g. {@code tags} of {@code tags.name}). Such an
+     * attribute can have several values per entity.
+     *
+     * @return {@code true} if the attribute path traverses a collection
+     */
+    public boolean hasCollectionInPath() {
+        return attributes.subList( 0, attributes.size() - 1 ).stream()
+                .anyMatch( AttributeSegment::isCollection );
+    }
+
+    /**
      * Check if this attribute addresses an entry of a map attribute.
      *
      * @return {@code true} if the last segment is a {@link MapEntrySegment}
@@ -182,7 +191,7 @@ public class Attribute {
     }
 
     /**
-     * Get the type of the last attribute in the of
+     * Get the type of the last attribute segment in the path
      *
      * @param <V> Expected Value type
      * @return the value type
