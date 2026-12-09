@@ -179,6 +179,7 @@ class FiltersTest {
 
     @Test
     void shouldNegateTheLikePredicateForNotLike() {
+        when( queryBuilder.noneMatch( any(), any() ) ).thenCallRealMethod();
         when( queryBuilder.isLike( any(), any() ) ).thenReturn( likePredicate );
         when( queryBuilder.cb() ).thenReturn( criteriaBuilder );
         when( criteriaBuilder.not( likePredicate ) ).thenReturn( predicate );

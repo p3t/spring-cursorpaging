@@ -1,45 +1,20 @@
 package io.vigier.cursorpaging.jpa.itest;
 
 
-import jakarta.persistence.EntityManager;
-import io.vigier.cursorpaging.jpa.impl.JpaMetamodelAttributeResolver;
-import io.vigier.cursorpaging.jpa.QueryElement;
-import io.vigier.cursorpaging.jpa.Attribute;
-import io.vigier.cursorpaging.jpa.Filter;
-import io.vigier.cursorpaging.jpa.FilterRule;
-import io.vigier.cursorpaging.jpa.Filters;
-import io.vigier.cursorpaging.jpa.Page;
-import io.vigier.cursorpaging.jpa.PageRequest;
-import io.vigier.cursorpaging.jpa.QueryBuilder;
-import io.vigier.cursorpaging.jpa.Rules;
+import io.vigier.cursorpaging.jpa.*;
 import io.vigier.cursorpaging.jpa.bootstrap.CursorPageRepositoryFactoryBean;
 import io.vigier.cursorpaging.jpa.filter.FilterBuilder;
+import io.vigier.cursorpaging.jpa.impl.JpaMetamodelAttributeResolver;
 import io.vigier.cursorpaging.jpa.itest.config.JpaConfig;
-import io.vigier.cursorpaging.jpa.itest.model.AccessEntry;
-import io.vigier.cursorpaging.jpa.itest.model.AccessEntry_;
-import io.vigier.cursorpaging.jpa.itest.model.AuditInfo;
-import io.vigier.cursorpaging.jpa.itest.model.AuditInfo_;
-import io.vigier.cursorpaging.jpa.itest.model.DataRecord;
-import io.vigier.cursorpaging.jpa.itest.model.DataRecord_;
-import io.vigier.cursorpaging.jpa.itest.model.SecurityClass_;
-import io.vigier.cursorpaging.jpa.itest.model.Status;
-import io.vigier.cursorpaging.jpa.itest.model.Tag;
-import io.vigier.cursorpaging.jpa.itest.model.Tag_;
+import io.vigier.cursorpaging.jpa.itest.model.*;
 import io.vigier.cursorpaging.jpa.itest.repository.DataRecordRepository;
 import io.vigier.cursorpaging.jpa.itest.repository.NoTagFilterRule;
 import io.vigier.cursorpaging.jpa.itest.repository.SecurityClassRepository;
 import io.vigier.cursorpaging.jpa.itest.repository.TagRepository;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.transaction.Transactional;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
-import java.util.function.Function;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -51,11 +26,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 
+import java.time.Instant;
+import java.util.*;
+import java.util.function.Function;
+
 import static io.vigier.cursorpaging.jpa.Filters.attribute;
-import static io.vigier.cursorpaging.jpa.itest.TestData.NAMES;
-import static io.vigier.cursorpaging.jpa.itest.TestData.NAME_ALPHA;
-import static io.vigier.cursorpaging.jpa.itest.TestData.NAME_BRAVO;
-import static io.vigier.cursorpaging.jpa.itest.TestData.TAG_RED;
+import static io.vigier.cursorpaging.jpa.itest.TestData.*;
 import static io.vigier.cursorpaging.jpa.itest.model.AccessEntry.Action.READ;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -912,6 +888,76 @@ class PostgreSqlCursorPageTest {
                 .filter( attribute( DataRecord_.tags, Tag_.name ).in( "green", "red" ) ) ) );
 
         assertThat( page ).hasSize( redOrGreenCount );
+    }
+
+    @Test
+    void shouldFilterRecordsWithoutTagForNotEqualToOnCollection() {
+        final List<DataRecord> all = defaultData( 30 ).records();
+        final var redTag = tagRepository.findByName( TAG_RED );
+        final var expected = all.stream()
+                .filter( r -> !r.getTags().contains( redTag ) )
+                .map( DataRecord::getId )
+                .toList();
+        assertThat( all ).anySatisfy( r -> assertThat( r.getTags() ).isEmpty() )
+                .anySatisfy( r -> assertThat( r.getTags() ).contains( redTag ).hasSizeGreaterThan( 1 ) );
+
+        final var page = dataRecordRepository.loadPage( PageRequest.create( b -> b.pageSize( 99 ).asc( DataRecord_.id )
+                .filter( attribute( DataRecord_.tags, Tag_.name ).notEqualTo( TAG_RED ) )
+                .enableTotalCount( true ) ) );
+
+        assertThat( page.content() ).map( DataRecord::getId ).containsExactlyInAnyOrderElementsOf( expected );
+        assertThat( page.getTotalCount() ).contains( (long) expected.size() );
+    }
+
+    @Test
+    void shouldFilterRecordsWithoutAnyOfTheTagsForNotInOnCollection() {
+        final List<DataRecord> all = defaultData( 30 ).records();
+        final var tags = List.of( tagRepository.findByName( TAG_RED ), tagRepository.findByName( TAG_BLUE ) );
+        final var expected = all.stream()
+                .filter( r -> r.getTags().stream().noneMatch( tags::contains ) )
+                .map( DataRecord::getId )
+                .toList();
+
+        final var page = dataRecordRepository.loadPage( PageRequest.create( b -> b.pageSize( 99 ).asc( DataRecord_.id )
+                .filter( attribute( DataRecord_.tags, Tag_.name ).notIn( TAG_RED, TAG_BLUE ) ) ) );
+
+        assertThat( page.content() ).map( DataRecord::getId ).containsExactlyInAnyOrderElementsOf( expected );
+    }
+
+    @Test
+    void shouldFilterRecordsWithoutMatchingTagForNotLikeOnCollection() {
+        final List<DataRecord> all = defaultData( 30 ).records();
+        final var expected = all.stream()
+                .filter( r -> r.getTags().stream().noneMatch( t -> t.getName().startsWith( "b" ) ) )
+                .map( DataRecord::getId )
+                .toList();
+
+        final var page = dataRecordRepository.loadPage( PageRequest.create( b -> b.pageSize( 99 ).asc( DataRecord_.id )
+                .filter( attribute( DataRecord_.tags, Tag_.name ).notLike( "b%" ) ) ) );
+
+        assertThat( page.content() ).map( DataRecord::getId ).containsExactlyInAnyOrderElementsOf( expected );
+    }
+
+    @Test
+    void shouldFilterRecordsWithoutTagOnAllPagesWithResolvedAttribute() {
+        final List<DataRecord> all = defaultData( 30 ).records();
+        final var redTag = tagRepository.findByName( TAG_RED );
+        final var expected = all.stream()
+                .filter( r -> !r.getTags().contains( redTag ) )
+                .map( DataRecord::getId )
+                .toList();
+        final var tagName = Attribute.of( DataRecord_.tags, Tag_.name );
+
+        final var loaded = new ArrayList<UUID>();
+        var request = PageRequest.<DataRecord>create( b -> b.pageSize( 5 ).asc( DataRecord_.id )
+                .filter( attribute( tagName ).notEqualTo( TAG_RED ) ) );
+        while ( request != null ) {
+            final var page = dataRecordRepository.loadPage( request );
+            page.forEach( r -> loaded.add( r.getId() ) );
+            request = page.next().orElse( null );
+        }
+
+        assertThat( loaded ).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf( expected );
     }
 
     @RequiredArgsConstructor

@@ -87,6 +87,30 @@ void example() {
 }
 ```
 
+A positive condition (`equalTo`, `in`, `like`) matches entities with **at least one** element which fulfills the
+condition. A negated condition (`notEqualTo`, `notIn`, `notLike`) matches entities with **no** element which fulfills
+the positive condition, including entities with an empty collection. It is created as a correlated subquery:
+
+```java
+void example() {
+    // records which are not tagged "red" (also records without any tag)
+    PageRequest.create( b -> b.asc( DataRecord_.id )
+            .filter( Filters.attribute( DataRecord_.tags, Tag_.name )
+                    .notEqualTo( "red" ) ) );
+}
+```
+
+```sql
+WHERE NOT EXISTS ( SELECT 1 FROM datarecord_tag dt JOIN tag t ON … WHERE dt.datarecord_id = r.id AND t.name = 'red' )
+```
+
+A plain `NOT` on the joined collection would instead match records with *some* other tag (e.g. `{red, blue}`), and no
+record without tags. This applies to every attribute path with a segment (except the last one) of a `Collection` or
+`Map` type, see `Attribute.hasCollectionInPath()`. The segments created from the JPA metamodel (e.g.
+`DataRecord_.tags`) or by the `JpaMetamodelAttributeResolver` have this type for `@OneToMany`, `@ManyToMany` and
+`@ElementCollection` attributes. Declare the collection type when creating a segment by name, e.g.
+`Attribute.of( "tags", Set.class, "name", String.class )`.
+
 ### Map Entries
 
 An entry of a map attribute with basic values (e.g. `@ElementCollection Map<String, String> labels`) is addressed with

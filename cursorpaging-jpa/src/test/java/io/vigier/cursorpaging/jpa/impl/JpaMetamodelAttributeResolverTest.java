@@ -2,8 +2,10 @@ package io.vigier.cursorpaging.jpa.impl;
 
 import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import jakarta.persistence.metamodel.MapAttribute;
+import jakarta.persistence.metamodel.SetAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.util.Map;
+import java.util.Set;
 import io.vigier.cursorpaging.jpa.Attribute;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.Metamodel;
@@ -30,6 +32,11 @@ class JpaMetamodelAttributeResolverTest {
         AuditInfo auditInfo;
         Map<String, String> labels;
         Map<String, AuditInfo> audits;
+        Set<Tag> tags;
+    }
+
+    static class Tag {
+        String name;
     }
 
     static class AuditInfo {
@@ -57,6 +64,13 @@ class JpaMetamodelAttributeResolverTest {
                 .thenReturn( auditInfoType );
         mockAttribute( auditInfoType, "createdAt", Instant.class );
         mockAttribute( auditInfoType, "modifiedAt", Instant.class );
+
+        // Collection of Tag entities
+        mockSetAttribute( entityType, "tags", Tag.class );
+        final ManagedType<Tag> tagType = mock();
+        lenient().when( metamodel.managedType( Tag.class ) )
+                .thenReturn( tagType );
+        mockAttribute( tagType, "name", String.class );
 
         lenient().when( metamodel.managedType( TestEntity.class ) )
                 .thenReturn( entityType );
@@ -132,6 +146,15 @@ class JpaMetamodelAttributeResolverTest {
     }
 
     @Test
+    void shouldResolveAttributeOfCollectionElement() {
+        final Attribute attribute = resolver.resolve( "tags.name" );
+
+        assertThat( attribute.name() ).isEqualTo( "tags.name" );
+        assertThat( attribute.type() ).isEqualTo( String.class );
+        assertThat( attribute.attributes() ).hasSize( 2 );
+    }
+
+    @Test
     void shouldRejectEntryOfMapWithNonBasicValues() {
         assertThatThrownBy( () -> resolver.resolve( "audits.first" ) ).isInstanceOf(
                 IllegalArgumentException.class );
@@ -185,6 +208,24 @@ class JpaMetamodelAttributeResolverTest {
                 .getAttribute( name );
     }
     
+    private static <X, E> void mockSetAttribute( final ManagedType<X> managedType, final String name,
+            final Class<E> elementJavaType ) {
+        final SetAttribute<X, E> attr = mock();
+        final Type<E> elementType = mock();
+        lenient().when( attr.getName() )
+                .thenReturn( name );
+        lenient().doReturn( Set.class )
+                .when( attr )
+                .getJavaType();
+        lenient().when( attr.getElementType() )
+                .thenReturn( elementType );
+        lenient().when( elementType.getJavaType() )
+                .thenReturn( elementJavaType );
+        lenient().doReturn( attr )
+                .when( managedType )
+                .getAttribute( name );
+    }
+
     private static <X, T> void mockAttribute( final ManagedType<X> managedType, final String name,
             final Class<T> javaType ) {
         final SingularAttribute<X, T> attr = mock();

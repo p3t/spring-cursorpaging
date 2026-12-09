@@ -4,18 +4,17 @@ import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.Order;
 import io.vigier.cursorpaging.jpa.QueryBuilder;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.criteria.CriteriaBuilder;
-import jakarta.persistence.criteria.CriteriaQuery;
-import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedList;
-import java.util.List;
+import jakarta.persistence.criteria.*;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.function.Function;
 
 /**
  * Wrapper of CriteriaQuery, CriteriaBuilder, Root and EntityType, and also adds some methods to build the
@@ -199,6 +198,26 @@ public class CriteriaQueryBuilder<E, R> implements QueryBuilder {
     @Override
     public Predicate isNull( final Attribute attribute ) {
         return cb.isNull( attribute.path( root, cb ) );
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The subquery correlates the root of this query, so the joins of the attribute path are part of the subquery:
+     * {@code NOT EXISTS (SELECT 1 FROM <joins of the attribute> WHERE <condition>)}.
+     */
+    @Override
+    public Predicate noneMatch( final Attribute attribute, final Function<QueryBuilder, Predicate> condition ) {
+        if ( !attribute.hasCollectionInPath() ) {
+            return cb.not( condition.apply( this ) );
+        }
+        // SQL (example): `WHERE NOT EXISTS (SELECT 1 FROM Tag t WHERE t.record = r AND t.name = 'urgent')`
+        final Subquery<Integer> subquery = query.subquery( Integer.class );
+        final var correlated = toBuilder().root( subquery.correlate( root ) )
+                .build();
+        subquery.select( cb.literal( 1 ) )
+                .where( condition.apply( correlated ) );
+        return cb.not( cb.exists( subquery ) );
     }
 
     @Override

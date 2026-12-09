@@ -8,6 +8,7 @@ import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,6 +22,9 @@ import java.util.List;
  * <p>
  * The segments after a {@link MapAttribute} with basic values are the key of a map entry, e.g. {@code "labels.color"}
  * addresses the value of the entry with key {@code "color"} of the map attribute {@code labels}.
+ * <p>
+ * The segments after another collection attribute address an attribute of its elements, e.g. {@code "tags.name"}
+ * addresses the name of the elements of the collection {@code tags}.
  * <p>
  * Example:
  * <pre>{@code
@@ -75,10 +79,19 @@ public class JpaMetamodelAttributeResolver implements AttributeResolver {
             path.add( EntitySegment.of( jpaAttribute ) );
 
             if ( i < segments.length - 1 ) {
-                currentType = metamodel.managedType( jpaAttribute.getJavaType() );
+                currentType = metamodel.managedType( targetType( jpaAttribute ) );
             }
         }
         return Attribute.of( path.toArray( AttributeSegment[]::new ) );
+    }
+
+    /**
+     * The type of the attribute, or the element type of a collection attribute.
+     */
+    private static Class<?> targetType( final jakarta.persistence.metamodel.Attribute<?, ?> attribute ) {
+        return attribute instanceof final PluralAttribute<?, ?, ?> plural
+               ? plural.getElementType().getJavaType()
+               : attribute.getJavaType();
     }
 
     /**
