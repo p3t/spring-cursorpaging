@@ -3,6 +3,7 @@ package io.vigier.cursorpaging.jpa.filter;
 import io.vigier.cursorpaging.jpa.FilterRule;
 import io.vigier.cursorpaging.jpa.QueryBuilder;
 import io.vigier.cursorpaging.jpa.QueryElement;
+import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Predicate;
 import java.util.Objects;
 import lombok.EqualsAndHashCode;
@@ -19,6 +20,8 @@ import lombok.experimental.Accessors;
  * <pre>{@code
  * exists ( select 1 from Element e, Entity o join o.collection c where o = root and c = e and <element filter on e> )
  * }</pre>
+ * The collection can also be reached through to-one associations, e.g. {@code customer.orders}.
+ * <p>
  * The filter is a {@link FilterRule} without parameters, i.e. it is not restored from a serialized cursor on its own.
  *
  * @param <C> the element type
@@ -45,7 +48,8 @@ public final class ExistsFilter<C> implements FilterRule {
     /**
      * Create a filter which matches the entities with at least one matching element.
      *
-     * @param collection    the name of the collection attribute of the entity, e.g. {@code items}
+     * @param collection    the name of the collection attribute of the entity, e.g. {@code items}, or a path through
+     *                      to-one associations, e.g. {@code customer.orders}
      * @param elementType   the element type of the collection
      * @param elementFilter the filter of the element; an empty filter matches every element
      * @param <C>           the element type
@@ -59,7 +63,8 @@ public final class ExistsFilter<C> implements FilterRule {
     /**
      * Create a filter which matches the entities without a matching element.
      *
-     * @param collection    the name of the collection attribute of the entity, e.g. {@code items}
+     * @param collection    the name of the collection attribute of the entity, e.g. {@code items}, or a path through
+     *                      to-one associations, e.g. {@code customer.orders}
      * @param elementType   the element type of the collection
      * @param elementFilter the filter of the element; an empty filter matches every element
      * @param <C>           the element type
@@ -82,8 +87,10 @@ public final class ExistsFilter<C> implements FilterRule {
         final var cb = cqb.cb();
         final var subquery = cqb.subquery( Integer.class );
         final var element = subquery.from( elementType );
-        final var owner = subquery.correlate( cqb.root() );
-        final var joined = owner.join( collection );
+        From<?, ?> joined = subquery.correlate( cqb.root() );
+        for ( final var segment : collection.split( "\\." ) ) {
+            joined = joined.join( segment );
+        }
         final var conditions = elementFilter.isEmpty()
                                ? cb.equal( joined, element )
                                : cb.and( cb.equal( joined, element ),

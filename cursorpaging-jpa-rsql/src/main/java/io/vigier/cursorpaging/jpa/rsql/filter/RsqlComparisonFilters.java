@@ -105,6 +105,8 @@ final class RsqlComparisonFilters {
             return valueConverter.convert( attribute, argument );
         } catch ( final RsqlException e ) {
             throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlInvalidValueException( comparison.selector(), argument, e.getMessage(), e );
         } catch ( final RuntimeException e ) {
             throw new RsqlInvalidValueException( comparison.selector(), argument, e );
         }

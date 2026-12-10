@@ -8,6 +8,7 @@ import cz.jirutka.rsql.parser.ast.OrNode;
 import cz.jirutka.rsql.parser.ast.RSQLVisitor;
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.AttributeResolver;
+import io.vigier.cursorpaging.jpa.FilterRule;
 import io.vigier.cursorpaging.jpa.Filters;
 import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
@@ -45,14 +46,20 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
      */
     private final RsqlSelectors selectors;
     private final Supplier<List<String>> supportedSelectors;
+    /**
+     * Creates the filters of paths through collections, or {@code null} if not supported.
+     */
+    private final RsqlCollectionPaths collectionPaths;
 
     RsqlFilterVisitor( final AttributeResolver resolver ) {
-        this( resolver, RsqlValueConverter.IDENTITY, Map.of(), List.of(), null, List::of );
+        this( resolver, RsqlValueConverter.IDENTITY, Map.of(), List.of(), null, List::of, null );
     }
 
     RsqlFilterVisitor( final AttributeResolver resolver, final RsqlValueConverter valueConverter,
             final Map<String, RsqlSelectorHandler> selectorHandlers, final List<RsqlScope> scopes,
-            final RsqlSelectors selectors, final Supplier<List<String>> supportedSelectors ) {
+            final RsqlSelectors selectors, final Supplier<List<String>> supportedSelectors,
+            final RsqlCollectionPaths collectionPaths ) {
+        this.collectionPaths = collectionPaths;
         this.resolver = resolver;
         this.valueConverter = valueConverter;
         this.selectorHandlers = selectorHandlers;
@@ -177,32 +184,88 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
     }
 
     private QueryElement toAttributeFilter( final ComparisonNode node ) {
-        final var comparison = new RsqlComparison( node.getSelector(), node.getOperator(), node.getArguments() );
+        final var selector = node.getSelector();
+        final var comparison = new RsqlComparison( selector, node.getOperator(), node.getArguments() );
         RsqlComparisonFilters.requireSupported( comparison );
-        return RsqlComparisonFilters.toFilter( comparison, resolve( node.getSelector() ), valueConverter );
+        final var target = target( selector );
+        if ( target.paths()
+                .size() > 1 ) {
+            return toAnyOfFilter( comparison, target );
+        }
+        final var collectionFilter = toCollectionFilter( comparison, target );
+        if ( collectionFilter.isPresent() ) {
+            return collectionFilter.get();
+        }
+        return RsqlComparisonFilters.toFilter( comparison, resolve( selector, target.path(), target.ignoreCase() ),
+                valueConverter );
     }
 
     /**
-     * Resolve the selector (an allowed selector, if the selectors are restricted) to an attribute. An
-     * {@link IllegalArgumentException} of the resolver (e.g. of the JPA metamodel) becomes a
-     * {@link RsqlUnsupportedSelectorException}.
+     * The target of the selector: the allowed selector, if the selectors are restricted, otherwise the attribute path
+     * with the name of the selector.
      */
-    private Attribute resolve( final String selector ) {
-        final RsqlSelectors.Target target;
+    private RsqlSelectors.Target target( final String selector ) {
         if ( selectors == null ) {
-            target = new RsqlSelectors.Target( selector, false );
-        } else {
-            target = selectors.target( selector )
-                    .orElseThrow( () -> new RsqlUnsupportedSelectorException( selector, supportedSelectors.get() ) );
+            return new RsqlSelectors.Target( selector, false );
         }
+        return selectors.target( selector )
+                .orElseThrow( () -> new RsqlUnsupportedSelectorException( selector, supportedSelectors.get() ) );
+    }
+
+    /**
+     * The filter of a path through a collection, see {@link RsqlCollectionPaths}.
+     */
+    private Optional<QueryElement> toCollectionFilter( final RsqlComparison comparison,
+            final RsqlSelectors.Target target ) {
+        if ( collectionPaths == null ) {
+            return Optional.empty();
+        }
+        try {
+            return collectionPaths.toFilter( comparison, target.path(), target.ignoreCase(), valueConverter );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlUnsupportedSelectorException( comparison.selector(), supportedSelectors.get(), e );
+        }
+    }
+
+    /**
+     * The filter of a selector with several paths (see {@link RsqlSelectors#anyOf(String, String...)}): any path
+     * matches; negated: no path matches, and at least one path is not {@code null}. The matches of the paths are
+     * guarded by a not-{@code null} condition, so they are never {@code null} in SQL and can be negated.
+     */
+    private QueryElement toAnyOfFilter( final RsqlComparison comparison, final RsqlSelectors.Target target ) {
+        final var positive = comparison.isNegated() ? comparison.negate() : comparison;
+        final var notNull = new ArrayList<QueryElement>();
+        final var matches = new ArrayList<QueryElement>();
+        for ( final var path : target.paths() ) {
+            final var attribute = resolve( comparison.selector(), path, target.ignoreCase() );
+            final var isNotNull = FilterRule.of( qb -> qb.cb()
+                    .not( qb.isNull( attribute ) ) );
+            notNull.add( isNotNull );
+            matches.add( Filters.and( isNotNull, positive.toFilter( attribute, valueConverter ) ) );
+        }
+        final var anyMatch = Filters.or( matches );
+        if ( !comparison.isNegated() ) {
+            return anyMatch;
+        }
+        return Filters.and( Filters.or( notNull ), FilterRule.of( qb -> qb.cb()
+                .not( anyMatch.toPredicate( qb ) ) ) );
+    }
+
+    /**
+     * Resolve the attribute path of the selector. An {@link IllegalArgumentException} of the resolver (e.g. of the JPA
+     * metamodel) becomes a {@link RsqlUnsupportedSelectorException}.
+     */
+    private Attribute resolve( final String selector, final String path, final boolean ignoreCase ) {
         final Attribute attribute;
         try {
-            attribute = resolver.resolve( target.path() );
+            attribute = resolver.resolve( path );
         } catch ( final RsqlException e ) {
             throw e;
         } catch ( final IllegalArgumentException e ) {
             throw new RsqlUnsupportedSelectorException( selector, supportedSelectors.get(), e );
         }
-        return target.ignoreCase() ? attribute.withIgnoreCase() : attribute;
+        return ignoreCase ? attribute.withIgnoreCase() : attribute;
     }
 }

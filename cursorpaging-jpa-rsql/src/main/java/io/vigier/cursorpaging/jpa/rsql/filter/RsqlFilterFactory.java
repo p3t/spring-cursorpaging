@@ -373,7 +373,17 @@ public final class RsqlFilterFactory<T> {
 
     QueryElement toFilter( final Node node ) {
         return node.accept( new RsqlFilterVisitor( attributeResolver, valueConverter, selectorHandlers, scopes,
-                selectors, this::supportedSelectors ) );
+                selectors, this::supportedSelectors, collectionPaths() ) );
+    }
+
+    /**
+     * Paths through collections are supported if the selectors are restricted (see
+     * {@link #withSelectors(UnaryOperator)}) or resolved by the JPA metamodel. A customized attribute resolver (see
+     * {@link #withAttributeResolver(UnaryOperator)}) might restrict the selectors, so it is not bypassed.
+     */
+    private RsqlCollectionPaths collectionPaths() {
+        return selectors != null || attributeResolver instanceof JpaMetamodelAttributeResolver
+               ? new RsqlCollectionPaths( metamodel, rootType ) : null;
     }
 
     /**

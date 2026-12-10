@@ -138,6 +138,30 @@ labels.app.kubernetes.io==web    # key "app.kubernetes.io"
 See [Filtering](filtering.md#map-entries) for the semantics. A negated condition (`!=`, `=out=`) does not match
 entities without the entry.
 
+### Paths through Collections
+
+A path through a collection of entities (one-to-many or many-to-many association) compares the elements of the
+collection in an `EXISTS` subquery, so each entity is returned once:
+
+| Expression            | Matches the entities …                                 |
+|-----------------------|--------------------------------------------------------|
+| `tags.name==red`      | with a tag `red`                                       |
+| `tags.name=in=(a,b)`  | with a tag `a` or `b`                                  |
+| `tags.name!=red`      | without a tag `red` (also the entities without tags)   |
+| `tags.name=out=(a,b)` | with neither tag `a` nor tag `b`                       |
+| `tags.name==r*`       | with a tag starting with `r`                           |
+
+A negated comparison is the `NOT EXISTS` of the positive comparison, i.e. `tags.name!=red` does **not** match an
+entity with the tags `red` and `blue`. Each comparison uses its own subquery: `tags.name==red;tags.name==blue` matches
+the entities with both tags. To apply several conditions to the same element, use a
+[collection scope](#scopes).
+
+The collection can be reached through to-one associations (`customer.orders.total=gt=100`), and the path after the
+collection can contain another collection (`orders.items.sku==A`). Collections of basic or embeddable values and maps
+are not supported this way (see [Map Entries](#map-entries) for maps). If the factory has a customized attribute
+resolver (`withAttributeResolver`), paths through collections are only supported for the selectors of
+`withSelectors`, so the customized resolver is not bypassed.
+
 ### Value Converter
 
 A `RsqlValueConverter` converts the raw arguments before they are converted to the attribute type, e.g. to normalize
@@ -154,6 +178,24 @@ public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityMa
 }
 ```
 
+`RsqlValueConverters` provides common converters, which can be combined with `andThen`:
+
+```java
+return RsqlFilterFactory.of( entityManager, DataRecord.class )
+        .withValueConverter( RsqlValueConverters.caseInsensitiveEnums()                 // status==active
+                .andThen( RsqlValueConverters.dateAsStartOfDay( ZoneOffset.UTC ) )       // created=ge=2024-11-01
+                .andThen( RsqlValueConverters.relativeTime() ) );                        // created=ge=-7d
+```
+
+| Converter                  | Attributes | Example                                                                     |
+|----------------------------|------------|-----------------------------------------------------------------------------|
+| `caseInsensitiveEnums()`   | enums      | `active` → `ACTIVE`; an unknown value is rejected with the supported values |
+| `dateAsStartOfDay( zone )` | `Instant`  | `2024-11-01` → start of the day in the zone                                 |
+| `relativeTime()`           | `Instant`  | `-7d`, `+12h`: sign, number and unit `s`, `m`, `h`, `d` or `w`              |
+
+To reject a value, a converter throws an `IllegalArgumentException` with a message for the client. It becomes a
+`RsqlInvalidValueException`, e.g. `Invalid value 'green' for selector 'color': Supported values: red, blue`.
+
 ### Restricting and Mapping Selectors
 
 By default, every attribute path of the root entity can be used as selector, including paths to related entities.
@@ -167,12 +209,17 @@ public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityMa
                     .attribute( "name" )                               // name -> name
                     .attribute( "created", "auditInfo.createdAt" )     // alias
                     .attributeIgnoreCase( "owner", "auditInfo.createdBy" )
+                    .attribute( "tag", "tags.name" )                   // path through a collection (EXISTS)
+                    .anyOf( "contact", "email", "phone" )              // matches any of the paths
                     .prefix( "labels." ) );                            // labels.<key>
 }
 ```
 
+A negated comparison of an `anyOf` selector (`contact!=x`) matches if no path matches and at least one path is not
+`NULL`. The paths of `anyOf` cannot go through a collection.
+
 A selector which is not allowed causes a `RsqlUnsupportedSelectorException` with the list of the supported selectors,
-e.g. `Unsupported selector 'age'. Supported selectors: created, labels.<key>, name, owner`. The selectors of handlers
+e.g. `Unsupported selector 'age'. Supported selectors: contact, created, labels.<key>, name, owner, tag`. The selectors of handlers
 (`withSelector`, or `handler( … )` of `withSelectors`) and of scopes are always allowed; the selectors of a scope are
 listed with its prefix (or as `item.*` if the factory of the scope does not restrict its selectors).
 

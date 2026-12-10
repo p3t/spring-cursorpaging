@@ -15,7 +15,9 @@ import io.vigier.cursorpaging.jpa.filter.OrFilter;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestEntity;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestItem;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestMetaModel;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import jakarta.persistence.criteria.Predicate;
 import java.util.List;
 import java.util.Map;
@@ -525,6 +527,136 @@ class RsqlFilterFactoryTest {
         assertThat( named.fromFilterRuleParameters( Map.of() )
                 .isEmpty() ).isTrue();
         assertThatThrownBy( () -> named.toFilterRule( "name=" ) ).isInstanceOf( RsqlSyntaxException.class );
+    }
+
+    // -- paths through collections --
+
+    @Test
+    void shouldCreateExistsFilterForPathThroughCollection() {
+        final var exists = (ExistsFilter<?>) factory.toFilter( "items.qty=gt=2" );
+
+        assertThat( exists.collection() ).isEqualTo( "items" );
+        assertThat( exists.elementType() ).isEqualTo( TestItem.class );
+        assertThat( exists.negated() ).isFalse();
+        final var elementFilter = (Filter) exists.elementFilter();
+        assertThat( elementFilter.attribute()
+                .name() ).isEqualTo( "qty" );
+        assertThat( elementFilter.operation() ).isEqualTo( FilterType.GREATER_THAN );
+        assertThat( values( elementFilter ) ).containsExactly( 2 );
+    }
+
+    static Stream<Arguments> negatedCollectionComparisons() {
+        return Stream.of( //
+                Arguments.of( "items.sku!=X", FilterType.EQUAL_TO, List.of( "X" ) ),
+                Arguments.of( "items.sku=out=(X,Y)", FilterType.EQUAL_TO, List.of( "X", "Y" ) ),
+                Arguments.of( "items.sku!=X*", FilterType.LIKE, List.of( "X%" ) ) );
+    }
+
+    @ParameterizedTest
+    @MethodSource( "negatedCollectionComparisons" )
+    void shouldCreateNotExistsFilterOfPositiveComparisonForNegatedPathThroughCollection( final String rsql,
+            final FilterType expectedType, final List<Object> expectedValues ) {
+        final var exists = (ExistsFilter<?>) factory.toFilter( rsql );
+
+        assertThat( exists.negated() ).isTrue();
+        final var elementFilter = (Filter) exists.elementFilter();
+        assertThat( elementFilter.operation() ).isEqualTo( expectedType );
+        assertThat( values( elementFilter ) ).isEqualTo( expectedValues );
+    }
+
+    @Test
+    void shouldNotBypassCustomizedResolverForPathThroughCollection() {
+        final var customized = factory.withAttributeResolver(
+                resolver -> selector -> Attribute.of( selector, String.class ) );
+
+        final var result = customized.toFilter( "items.sku==X" );
+
+        assertThat( result ).isInstanceOf( Filter.class );
+        assertThat( customized.withSelectors( s -> s.attributeIgnoreCase( "sku", "items.sku" ) )
+                .toFilter( "sku==X" ) ).isInstanceOfSatisfying( ExistsFilter.class,
+                exists -> assertThat( ((Filter) exists.elementFilter()).attribute()
+                        .ignoreCase() ).isTrue() );
+    }
+
+    // -- selector for several paths --
+
+    @Test
+    void shouldMatchAnyPathOfSelector() {
+        final var result = (OrFilter) factory.withSelectors( s -> s.anyOf( "text", "name", "labels.note" ) )
+                .toFilter( "text==a*" );
+
+        assertThat( result.filters() ).hasSize( 2 )
+                .allSatisfy( f -> {
+                    final var and = (AndFilter) f;
+                    assertThat( and.filters()
+                            .getFirst() ).isInstanceOf( FilterRule.class );
+                    assertThat( ((Filter) and.filters()
+                            .get( 1 )).operation() ).isEqualTo( FilterType.LIKE );
+                } );
+    }
+
+    @Test
+    void shouldMatchNoPathOfNegatedSelector() {
+        final var result = (AndFilter) factory.withSelectors( s -> s.anyOf( "text", "name", "labels.note" ) )
+                .toFilter( "text!=a" );
+
+        assertThat( result.filters() ).hasSize( 2 );
+        assertThat( ((OrFilter) result.filters()
+                .getFirst()).filters() ).hasSize( 2 )
+                .allSatisfy( f -> assertThat( f ).isInstanceOf( FilterRule.class ) );
+        assertThat( result.filters()
+                .get( 1 ) ).isInstanceOf( FilterRule.class );
+    }
+
+    // -- value converters --
+
+    private enum Color {
+        RED, DARK_BLUE
+    }
+
+    @Test
+    void shouldConvertEnumValuesCaseInsensitive() {
+        final var converter = RsqlValueConverters.caseInsensitiveEnums();
+        final var color = Attribute.of( "color", Color.class );
+
+        assertThat( converter.convert( color, "dark_blue" ) ).isEqualTo( "DARK_BLUE" );
+        assertThat( converter.convert( Attribute.of( "name", String.class ), "red" ) ).isEqualTo( "red" );
+        assertThatThrownBy( () -> converter.convert( color, "green" ) ).isInstanceOf( IllegalArgumentException.class )
+                .hasMessage( "Supported values: red, dark_blue" );
+    }
+
+    @Test
+    void shouldAppendMessageOfRejectedValueToInvalidValueException() {
+        final var converting = factory.withValueConverter( ( attribute, value ) -> {
+            throw new IllegalArgumentException( "Supported values: a, b" );
+        } );
+
+        assertThatThrownBy( () -> converting.toFilter( "name==x" ) ).isInstanceOf( RsqlInvalidValueException.class )
+                .hasMessage( "Invalid value 'x' for selector 'name': Supported values: a, b" );
+    }
+
+    @Test
+    void shouldConvertDatesAndRelativeTimesOfInstants() {
+        final var clock = Clock.fixed( Instant.parse( "2024-06-15T12:00:00Z" ), ZoneOffset.UTC );
+        final var converter = RsqlValueConverters.dateAsStartOfDay( ZoneOffset.ofHours( 2 ) )
+                .andThen( RsqlValueConverters.relativeTime( clock ) );
+        final var instant = Attribute.of( "createdAt", Instant.class );
+
+        assertThat( converter.convert( instant, "2024-06-01" ) ).isEqualTo( "2024-05-31T22:00:00Z" );
+        assertThat( converter.convert( instant, "-7d" ) ).isEqualTo( "2024-06-08T12:00:00Z" );
+        assertThat( converter.convert( instant, "+90m" ) ).isEqualTo( "2024-06-15T13:30:00Z" );
+        assertThat( converter.convert( instant, "-1w" ) ).isEqualTo( "2024-06-08T12:00:00Z" );
+        assertThat( converter.convert( instant, "2024-06-01T10:00:00Z" ) ).isEqualTo( "2024-06-01T10:00:00Z" );
+        assertThat( converter.convert( Attribute.of( "name", String.class ), "-7d" ) ).isEqualTo( "-7d" );
+    }
+
+    @Test
+    void shouldFilterWithRelativeTime() {
+        final var clock = Clock.fixed( Instant.parse( "2024-06-15T12:00:00Z" ), ZoneOffset.UTC );
+        final var filter = (Filter) factory.withValueConverter( RsqlValueConverters.relativeTime( clock ) )
+                .toFilter( "auditInfo.createdAt=lt=-2h" );
+
+        assertThat( values( filter ) ).containsExactly( Instant.parse( "2024-06-15T10:00:00Z" ) );
     }
 
     private static List<String> names( final QueryElement element ) {

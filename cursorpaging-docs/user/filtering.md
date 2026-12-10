@@ -131,7 +131,8 @@ void example() {
 }
 ```
 
-`Filters.notExists` matches the entities without a matching element (an empty element filter, e.g. `Filters.and()`,
+The collection can also be reached through to-one associations, e.g. `Filters.exists( "customer.orders", Order.class,
+… )`. `Filters.notExists` matches the entities without a matching element (an empty element filter, e.g. `Filters.and()`,
 matches every element). The filter is a `FilterRule` without parameters: use `Rules.where( DataRecord_.tags )
 .anyMatch( … )` / `.noneMatch( … )` for a named rule which can be restored from a cursor (see
 [Filter Rules](filter-rules.md)).

@@ -1358,4 +1358,26 @@ class PostgreSqlCursorPageTest {
         assertThat( anyRed ).hasSize( (int) countWithTags( data, TAG_RED ) );
         assertThat( noneRed ).hasSize( data.size() - anyRed.size() );
     }
+
+    @Test
+    void shouldFilterByElementOfCollectionReachedThroughToOneAssociation() {
+        final var data = defaultData( 30 );
+        final var levels = data.accessEntries()
+                .stream()
+                .filter( ae -> ae.getSubject().equals( TestData.SUBJECT_READ_STANDARD ) )
+                .map( ae -> ae.getSecurityClass().getLevel() )
+                .toList();
+
+        final var result = loadAllPages( Filters.exists( "securityClass.accessEntries", AccessEntry.class,
+                attribute( AccessEntry_.subject ).equalTo( TestData.SUBJECT_READ_STANDARD ) ) );
+
+        final long expected = data.records()
+                .stream()
+                .filter( r -> levels.contains( r.getSecurityClass().getLevel() ) )
+                .count();
+        assertThat( expected ).isPositive();
+        assertThat( result ).map( DataRecord::getId )
+                .hasSize( (int) expected )
+                .doesNotHaveDuplicates();
+    }
 }

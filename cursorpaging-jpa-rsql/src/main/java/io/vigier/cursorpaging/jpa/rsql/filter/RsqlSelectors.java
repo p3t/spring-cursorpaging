@@ -1,6 +1,7 @@
 package io.vigier.cursorpaging.jpa.rsql.filter;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.Optional;
  *         .attribute( "status", "lifecycleStatus" )    // alias
  *         .attributeIgnoreCase( "id", "externalId" )   // alias with case-insensitive comparison
  *         .prefix( "labels." )                         // labels.<key> -> labels.<key>
+ *         .anyOf( "contact", "email", "phone" )        // matches any of the paths
  *         .handler( "tag", tagHandler ) );             // see RsqlSelectorHandler
  * }</pre>
  */
@@ -26,12 +28,20 @@ public final class RsqlSelectors {
     private static final RsqlSelectors EMPTY = new RsqlSelectors( Map.of(), List.of(), Map.of() );
 
     /**
-     * The attribute path of a selector.
+     * The attribute paths of a selector.
      *
-     * @param path       the attribute path
+     * @param paths      the attribute paths, more than one for {@link #anyOf(String, String...)}
      * @param ignoreCase compare strings case-insensitive
      */
-    record Target( String path, boolean ignoreCase ) {
+    record Target( List<String> paths, boolean ignoreCase ) {
+
+        Target( final String path, final boolean ignoreCase ) {
+            this( List.of( path ), ignoreCase );
+        }
+
+        String path() {
+            return paths.getFirst();
+        }
     }
 
     private final Map<String, Target> attributes;
@@ -82,6 +92,23 @@ public final class RsqlSelectors {
     }
 
     /**
+     * Allow the selector for several attribute paths: a comparison matches if it matches any of the paths, e.g.
+     * {@code anyOf( "contact", "billingAddress.email", "shippingAddress.email" )}. A negated comparison ({@code !=},
+     * {@code =out=}) matches if it matches none of the paths and at least one path is not {@code null} (as for one
+     * attribute, a {@code null} value never matches a negated comparison). The paths cannot go through a collection.
+     *
+     * @param selector the selector
+     * @param paths    the attribute paths
+     * @return the new selectors
+     */
+    public RsqlSelectors anyOf( final String selector, final String... paths ) {
+        if ( paths.length == 0 ) {
+            throw new IllegalArgumentException( "anyOf requires at least one path" );
+        }
+        return withAttribute( selector, new Target( List.of( paths ), false ) );
+    }
+
+    /**
      * Allow all selectors with the prefix, as attribute paths with the same name, e.g. the entries of a map attribute
      * ({@code labels.}).
      *
@@ -110,7 +137,7 @@ public final class RsqlSelectors {
     private RsqlSelectors withAttribute( final String selector, final Target target ) {
         final var newAttributes = new LinkedHashMap<>( attributes );
         newAttributes.put( selector, target );
-        return new RsqlSelectors( newAttributes, prefixes, handlers );
+        return new RsqlSelectors( Collections.unmodifiableMap( newAttributes ), prefixes, handlers );
     }
 
     Map<String, RsqlSelectorHandler> handlers() {
