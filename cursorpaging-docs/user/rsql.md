@@ -41,10 +41,6 @@ public class RsqlConfig {
 }
 ```
 
-> **API change:** the public constructor `new RsqlFilterFactory<>( entityManager, managedType )` was replaced by the
-> factory methods `RsqlFilterFactory.of( entityManager, DataRecord.class )` and
-> `RsqlFilterFactory.of( entityManager, managedType )`.
-
 ## Using RSQL Filters in a Controller
 
 Accept the RSQL expression as a query parameter and convert it with the factory:
