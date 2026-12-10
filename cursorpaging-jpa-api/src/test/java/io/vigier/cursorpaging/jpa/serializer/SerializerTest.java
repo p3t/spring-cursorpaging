@@ -423,6 +423,27 @@ class SerializerTest {
     }
 
     @Test
+    void shouldSerializeAndDeserializeRequestsContainingEscapedLikeFilters() {
+        final var request = createPageRequest().copy( b -> b.filter( Filters.and( //
+                Filter.create( f -> f.attribute( Attribute.of( TestEntity_.name ) )
+                        .type( FilterType.LIKE_ESCAPED )
+                        .values( List.of( "10\\%%" ) ) ), //
+                Filter.create( f -> f.attribute( Attribute.of( TestEntity_.name ) )
+                        .type( FilterType.NOT_LIKE_ESCAPED )
+                        .values( List.of( "x\\_%" ) ) ) //
+        ) ) );
+
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+        final var deserializedRequest = serializer.toPageRequest( serializer.toBase64( request ) );
+
+        assertThat( deserializedRequest ).isEqualTo( request );
+        assertThat( deserializedRequest.firstFilterWith(
+                f -> f instanceof final Filter ff && ff.operation() == FilterType.LIKE_ESCAPED ) ).isPresent();
+        assertThat( deserializedRequest.firstFilterWith(
+                f -> f instanceof final Filter ff && ff.operation() == FilterType.NOT_LIKE_ESCAPED ) ).isPresent();
+    }
+
+    @Test
     void shouldDeserializeUsingAttributeResolverWhenCacheIsEmpty() {
         // Shared secret simulates multi-instance deployment with shared encryption key
         final var sharedEncrypter = Encrypter.getInstance( "1234567890ABCDEFGHIJKlmnopqrst--" );

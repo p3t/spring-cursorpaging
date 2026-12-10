@@ -28,7 +28,7 @@ import java.util.stream.Stream;
  * {@code =out=}, combined with {@code ;} (and), {@code ,} (or) and parentheses for grouping.
  * <p>
  * Arguments of {@code ==} and {@code !=} on string attributes may contain {@code *} wildcards, which are translated
- * into a {@link FilterType#LIKE} / {@link FilterType#NOT_LIKE} condition (see {@link RsqlWildcards#toLikePattern(String)}).
+ * into a {@link FilterType#LIKE_ESCAPED} / {@link FilterType#NOT_LIKE_ESCAPED} condition (see {@link RsqlWildcards#toLikePattern(String)}).
  * <p>
  * Values are converted to the attribute's target type (see {@link RsqlComparison#toFilter(Attribute, RsqlValueConverter)}).
  * <p>
@@ -91,9 +91,23 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
             return toScopeFilter( scope.get(), node );
         }
         final var handler = selectorHandlers.get( node.getSelector() );
-        return handler != null
-               ? handler.toFilter( new RsqlComparison( node.getSelector(), node.getOperator(), node.getArguments() ) )
-               : toAttributeFilter( node );
+        return handler != null ? toHandlerFilter( handler, node ) : toAttributeFilter( node );
+    }
+
+    /**
+     * The filter of the handler. An {@link IllegalArgumentException} of the handler becomes a
+     * {@link RsqlInvalidValueException}.
+     */
+    private static QueryElement toHandlerFilter( final RsqlSelectorHandler handler, final ComparisonNode node ) {
+        final var comparison = new RsqlComparison( node.getSelector(), node.getOperator(), node.getArguments() );
+        try {
+            return handler.toFilter( comparison );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlInvalidValueException( comparison.selector(), String.join( ",", comparison.arguments() ),
+                    e.getMessage(), e );
+        }
     }
 
     /**
@@ -160,6 +174,10 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
                     .toFilter( stripPrefix( scope, node ) );
         } catch ( final RsqlUnsupportedSelectorException e ) {
             throw e.withPrefix( scope.prefix(), supportedSelectors.get() );
+        } catch ( final RsqlInvalidValueException e ) {
+            throw e.withPrefix( scope.prefix() );
+        } catch ( final RsqlUnsupportedOperatorException e ) {
+            throw e.withPrefix( scope.prefix() );
         }
         return scope.wrapper()
                 .apply( filter );

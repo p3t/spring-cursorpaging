@@ -14,7 +14,11 @@ public interface RsqlSelectorHandler {
      *
      * @param comparison the comparison of the selector
      * @return the filter
-     * @throws IllegalArgumentException if the operator or an argument is not supported
+     * @throws RsqlException            e.g. a {@link RsqlUnsupportedOperatorException} or a
+     *                                  {@link RsqlInvalidValueException}, if the operator or an argument is not
+     *                                  supported
+     * @throws IllegalArgumentException if the operator or an argument is not supported; it becomes a
+     *                                  {@link RsqlInvalidValueException}
      */
     QueryElement toFilter( RsqlComparison comparison );
 }

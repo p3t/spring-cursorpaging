@@ -27,6 +27,27 @@ public class RsqlUnsupportedOperatorException extends RsqlException {
     }
 
     public RsqlUnsupportedOperatorException( final String selector, final String operator ) {
-        this( selector, operator, "Operator %s is not supported for selector '%s'".formatted( operator, selector ) );
+        this( selector, operator, defaultMessage( selector, operator ) );
+    }
+
+    private static String defaultMessage( final String selector, final String operator ) {
+        return "Operator %s is not supported for selector '%s'".formatted( operator, selector );
+    }
+
+    /**
+     * The exception for the selector with the prefix of a scope, e.g. {@code item.qty} for {@code qty}. A custom
+     * message is kept.
+     *
+     * @param prefix the prefix of the scope
+     * @return the new exception
+     */
+    RsqlUnsupportedOperatorException withPrefix( final String prefix ) {
+        final var message = defaultMessage( selector, operator ).equals( getMessage() ) ? defaultMessage(
+                prefix + selector, operator ) : getMessage();
+        final var exception = new RsqlUnsupportedOperatorException( prefix + selector, operator, message );
+        if ( getCause() != null ) {
+            exception.initCause( getCause() );
+        }
+        return exception;
     }
 }

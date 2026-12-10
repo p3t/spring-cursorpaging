@@ -21,6 +21,11 @@ public class RsqlInvalidValueException extends RsqlException {
      */
     private final String value;
 
+    /**
+     * The message for the client which is appended to the message, or {@code null}.
+     */
+    private final String detail;
+
     public RsqlInvalidValueException( final String selector, final String value, final Throwable cause ) {
         this( selector, value, null, cause );
     }
@@ -37,5 +42,16 @@ public class RsqlInvalidValueException extends RsqlException {
                 detail == null || detail.isBlank() ? "" : ": " + detail ), cause );
         this.selector = selector;
         this.value = value;
+        this.detail = detail;
+    }
+
+    /**
+     * The exception for the selector with the prefix of a scope, e.g. {@code item.qty} for {@code qty}.
+     *
+     * @param prefix the prefix of the scope
+     * @return the new exception
+     */
+    RsqlInvalidValueException withPrefix( final String prefix ) {
+        return new RsqlInvalidValueException( prefix + selector, value, detail, getCause() );
     }
 }

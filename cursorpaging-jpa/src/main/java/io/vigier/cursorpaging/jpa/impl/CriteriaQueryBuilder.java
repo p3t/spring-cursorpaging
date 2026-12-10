@@ -34,11 +34,6 @@ public class CriteriaQueryBuilder<E, R> implements QueryBuilder {
         AND, OR
     }
 
-    /**
-     * Escape character used for {@code LIKE} patterns, i.e. {@code \%} and {@code \_} match literally.
-     */
-    public static final char LIKE_ESCAPE = '\\';
-
     private final CriteriaQuery<R> query;
     private final CriteriaBuilder cb;
     private final Root<E> root;
@@ -159,9 +154,17 @@ public class CriteriaQueryBuilder<E, R> implements QueryBuilder {
     @Override
     public Predicate isLike( final Attribute attribute, final String value ) {
         if ( attribute.ignoreCase() && CharSequence.class.isAssignableFrom( attribute.type() ) ) {
-            return cb.like( cb.lower( attribute.path( root, cb ) ), value.toLowerCase(), LIKE_ESCAPE );
+            return cb.like( cb.lower( attribute.path( root, cb ) ), value.toLowerCase() );
         }
-        return cb.like( attribute.path( root, cb ), value, LIKE_ESCAPE );
+        return cb.like( attribute.path( root, cb ), value );
+    }
+
+    @Override
+    public Predicate isLike( final Attribute attribute, final String value, final char escape ) {
+        if ( attribute.ignoreCase() && CharSequence.class.isAssignableFrom( attribute.type() ) ) {
+            return cb.like( cb.lower( attribute.path( root, cb ) ), value.toLowerCase(), escape );
+        }
+        return cb.like( attribute.path( root, cb ), value, escape );
     }
 
     private void addWhere( final List<Predicate> conditions, final AppendMode appendMode ) {

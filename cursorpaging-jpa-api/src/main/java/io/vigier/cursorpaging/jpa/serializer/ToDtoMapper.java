@@ -21,16 +21,18 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor( staticName = "of" )
 class ToDtoMapper<E> {
 
-    private static final Map<FilterType, Cursor.FilterType> TYPE_MAP = Map.of( //
-            FilterType.EQUAL_TO, Cursor.FilterType.EQ, //
-            FilterType.NOT_EQUAL_TO, Cursor.FilterType.NE, //
-            FilterType.GREATER_THAN, Cursor.FilterType.GT, //
-            FilterType.LESS_THAN, Cursor.FilterType.LT, //
-            FilterType.LIKE, Cursor.FilterType.LIKE, //
-            FilterType.NOT_LIKE, Cursor.FilterType.NOT_LIKE, //
-            FilterType.LESS_THAN_OR_EQUAL_TO, Cursor.FilterType.LE, //
-            FilterType.GREATER_THAN_OR_EQUAL_TO, Cursor.FilterType.GE, //
-            FilterType.ALWAYS, Cursor.FilterType.ALWAYS //
+    private static final Map<FilterType, Cursor.FilterType> TYPE_MAP = Map.ofEntries( //
+            Map.entry( FilterType.EQUAL_TO, Cursor.FilterType.EQ ), //
+            Map.entry( FilterType.NOT_EQUAL_TO, Cursor.FilterType.NE ), //
+            Map.entry( FilterType.GREATER_THAN, Cursor.FilterType.GT ), //
+            Map.entry( FilterType.LESS_THAN, Cursor.FilterType.LT ), //
+            Map.entry( FilterType.LIKE, Cursor.FilterType.LIKE ), //
+            Map.entry( FilterType.NOT_LIKE, Cursor.FilterType.NOT_LIKE ), //
+            Map.entry( FilterType.LIKE_ESCAPED, Cursor.FilterType.LIKE_ESCAPED ), //
+            Map.entry( FilterType.NOT_LIKE_ESCAPED, Cursor.FilterType.NOT_LIKE_ESCAPED ), //
+            Map.entry( FilterType.LESS_THAN_OR_EQUAL_TO, Cursor.FilterType.LE ), //
+            Map.entry( FilterType.GREATER_THAN_OR_EQUAL_TO, Cursor.FilterType.GE ), //
+            Map.entry( FilterType.ALWAYS, Cursor.FilterType.ALWAYS ) //
     );
     private static final Map<Class<? extends FilterList>, FilterListType> LISTTYPE_MAP = Map.of( //
             AndFilter.class, FilterListType.AND, //
@@ -90,6 +92,10 @@ class ToDtoMapper<E> {
             } else if ( f instanceof final FilterList fl ) {
                 b.addFilterLists( toDto( fl ) );
             } else if ( f instanceof final FilterRule fr ) {
+                if ( fr.name() == null ) {
+                    throw new IllegalArgumentException(
+                            "The filter rule %s has no name and cannot be serialized".formatted( fr ) );
+                }
                 b.addRules( Cursor.Rule.newBuilder()
                         .setName( fr.name() )
                         .addAllParameters( toDtoParameters( fr ) )

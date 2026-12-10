@@ -98,6 +98,19 @@ public interface QueryBuilder {
     Predicate isLike( final Attribute attribute, final String value );
 
     /**
+     * Get an "is-like" predicate with an escape character, i.e. the escape character followed by {@code %}, {@code _}
+     * or the escape character matches that character literally.
+     *
+     * @param attribute the attribute
+     * @param value     the pattern
+     * @param escape    the escape character of the pattern
+     * @return the created predicate
+     */
+    default Predicate isLike( final Attribute attribute, final String value, final char escape ) {
+        throw new UnsupportedOperationException( "LIKE with escape character is not supported by " + getClass().getName() );
+    }
+
+    /**
      * Get a greater than predicate for the given attribute and value
      *
      * @param attribute the attribute

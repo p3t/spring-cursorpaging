@@ -32,8 +32,8 @@ final class RsqlComparisonFilters {
      * Operators for which a {@code *} in the argument is interpreted as a wildcard.
      */
     private static final Map<ComparisonOperator, FilterType> WILDCARD_OPERATOR_MAP = Map.of( //
-            RSQLOperators.EQUAL, FilterType.LIKE, //
-            RSQLOperators.NOT_EQUAL, FilterType.NOT_LIKE );
+            RSQLOperators.EQUAL, FilterType.LIKE_ESCAPED, //
+            RSQLOperators.NOT_EQUAL, FilterType.NOT_LIKE_ESCAPED );
 
     private RsqlComparisonFilters() {
     }
@@ -52,7 +52,7 @@ final class RsqlComparisonFilters {
         if ( attribute.type() == String.class && WILDCARD_OPERATOR_MAP.containsKey( comparison.operator() ) ) {
             return wildcardAwareFilter( comparison, attribute, filterType, valueConverter );
         }
-        final var values = comparison.arguments()
+        final var values = comparison.values()
                 .stream()
                 .map( argument -> convert( comparison, attribute, argument, valueConverter ) )
                 .toList();

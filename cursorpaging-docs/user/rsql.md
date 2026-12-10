@@ -26,11 +26,24 @@ public class RsqlConfig {
 
     @Bean
     public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityManager entityManager ) {
-        return new RsqlFilterFactory<>( entityManager, entityManager.getMetamodel()
-                .entity( DataRecord.class ) );
+        return RsqlFilterFactory.of( entityManager, DataRecord.class );
+    }
+
+    // restore the RSQL filter rules of a cursor (see "Filters in a Cursor")
+    @Bean
+    public RequestSerializer<DataRecord> dataRecordRequestSerializer( final RequestSerializerFactory serializerFactory,
+            final RsqlFilterFactory<DataRecord> rsqlFilterFactory ) {
+        return serializerFactory.configure( DataRecord.class,
+                        b -> b.filterRuleFactory( rsqlFilterFactory.filterRuleName(),
+                                rsqlFilterFactory::fromFilterRuleParameters ) )
+                .forEntity( DataRecord.class );
     }
 }
 ```
+
+> **API change:** the public constructor `new RsqlFilterFactory<>( entityManager, managedType )` was replaced by the
+> factory methods `RsqlFilterFactory.of( entityManager, DataRecord.class )` and
+> `RsqlFilterFactory.of( entityManager, managedType )`.
 
 ## Using RSQL Filters in a Controller
 
@@ -53,7 +66,8 @@ public class DataRecordController {
             @RequestParam( value = "sort", required = false ) final Optional<List<String>> sort,
             @RequestParam( value = "cursor", required = false ) final Optional<Base64String> cursor ) {
 
-        final var filter = rsqlFilterFactory.toFilter( rsqlQuery );
+        // a filter rule keeps the RSQL expression, so it can be restored from the cursor
+        final var filter = rsqlFilterFactory.toFilterRule( rsqlQuery );
 
         PageRequest<DataRecord> request = cursor.map( serializer::toPageRequest )
                 .orElseGet( () -> PageRequest.<DataRecord>builder()
@@ -261,9 +275,10 @@ ResponseEntity<ProblemDetail> invalidQuery( final RsqlException e ) {
 
 ### Filters in a Cursor
 
-The filter of a plain attribute comparison is serialized into the cursor. A `FilterRule` (e.g. of a selector handler
-or a scope) is not serialized on its own. `toFilterRule` creates a rule which keeps the RSQL expression as parameter
-`q`, so the next page parses the expression again:
+The filter of a plain attribute comparison is serialized into the cursor. A `FilterRule` (e.g. of a selector handler,
+a scope, a path through a collection or an `anyOf` selector) is not serialized on its own: restoring a cursor with
+such a rule fails. Therefore, use `toFilterRule` if the page request is serialized into a cursor. It creates a rule
+which keeps the RSQL expression as parameter `q`, so the next page parses the expression again:
 
 ```java
 final var rule = rsqlFilterFactory.toFilterRule( rsqlQuery );   // empty rule for a blank expression

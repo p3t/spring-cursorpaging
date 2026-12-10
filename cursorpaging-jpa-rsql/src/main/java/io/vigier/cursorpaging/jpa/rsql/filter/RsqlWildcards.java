@@ -44,8 +44,8 @@ final class RsqlWildcards {
     /**
      * Translates an RSQL argument into an SQL {@code LIKE} pattern: an unescaped {@code *} becomes {@code %}, a
      * {@code \*} becomes a literal {@code *}. The SQL special characters {@code %}, {@code _} and {@code \} are
-     * escaped with {@code \} (the escape character used by {@code CriteriaQueryBuilder#isLike}), so they match
-     * literally.
+     * escaped with {@code \} (the escape character of
+     * {@link io.vigier.cursorpaging.jpa.filter.FilterType#LIKE_ESCAPED}), so they match literally.
      *
      * @param argument the RSQL argument
      * @return the LIKE pattern

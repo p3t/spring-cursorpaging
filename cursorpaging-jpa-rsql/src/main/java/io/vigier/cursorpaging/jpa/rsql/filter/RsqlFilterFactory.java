@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import lombok.AccessLevel;
 import lombok.Builder;
@@ -97,6 +98,9 @@ public final class RsqlFilterFactory<T> {
      */
     public RsqlFilterFactory<T> withValueConverter( final RsqlValueConverter valueConverter ) {
         return toBuilder().valueConverter( valueConverter )
+                .scopes( scopes.stream()
+                        .map( scope -> scope.withValueConverter( valueConverter ) )
+                        .toList() )
                 .build();
     }
 
@@ -183,7 +187,8 @@ public final class RsqlFilterFactory<T> {
      * than 2. The scope filter is an {@code EXISTS} subquery (see {@link Filters#exists}), so each entity is returned
      * once.
      * <p>
-     * The comparisons are parsed with a factory of the element type, which uses the value converter of this factory.
+     * The comparisons are parsed with a factory of the element type, which uses the value converter of this factory
+     * (also if it is set later with {@link #withValueConverter(RsqlValueConverter)}).
      * Same as {@link #withCollectionScope(String, String, UnaryOperator, RsqlScopeGrouping)} without customizer and with
      * {@link RsqlScopeGrouping#SHARED}.
      *
@@ -202,7 +207,8 @@ public final class RsqlFilterFactory<T> {
      *
      * @param prefix     the selector prefix, e.g. {@code item.}
      * @param collection the name of the collection attribute of this factory's entity, e.g. {@code items}
-     * @param customizer customizes the factory of the element type, e.g. to restrict its selectors
+     * @param customizer customizes the factory of the element type, e.g. to restrict its selectors; it is applied
+     *                   again if the value converter of this factory changes
      * @param grouping   how the operands of the scope within an AND are combined into scope filters
      * @return a new factory
      * @throws IllegalArgumentException if the attribute is not a collection of entities
@@ -210,10 +216,14 @@ public final class RsqlFilterFactory<T> {
     public RsqlFilterFactory<T> withCollectionScope( final String prefix, final String collection,
             final UnaryOperator<RsqlFilterFactory<?>> customizer, final RsqlScopeGrouping grouping ) {
         final var elementType = elementTypeOf( collection );
-        final var elementFactory = customizer.apply( of( metamodel, elementType ).withValueConverter( valueConverter ) );
+        final Function<RsqlValueConverter, RsqlFilterFactory<?>> factoryCreator = converter -> customizer.apply(
+                of( metamodel, elementType ).withValueConverter( converter ) );
         final Class<?> elementClass = elementType.getJavaType();
-        return withScope( prefix, elementFactory, filter -> Filters.exists( collection, elementClass, filter ),
-                grouping );
+        final var newScopes = new ArrayList<>( scopes );
+        newScopes.add( new RsqlScope( prefix, factoryCreator.apply( valueConverter ),
+                filter -> Filters.exists( collection, elementClass, filter ), grouping, factoryCreator ) );
+        return toBuilder().scopes( List.copyOf( newScopes ) )
+                .build();
     }
 
     private ManagedType<?> elementTypeOf( final String collection ) {
@@ -289,7 +299,8 @@ public final class RsqlFilterFactory<T> {
      */
     public QueryElement toFilter( final String rsql ) {
         final var node = parse( rsql );
-        checkLimits( node );
+        checkLimits( RsqlFilterVisitor.selectors( node )
+                .toList(), "" );
         return toFilter( node );
     }
 
@@ -354,21 +365,36 @@ public final class RsqlFilterFactory<T> {
                 .strip();
     }
 
-    private void checkLimits( final Node node ) {
-        final var selectors = RsqlFilterVisitor.selectors( node )
-                .toList();
+    /**
+     * Check the limit of this factory and (recursively) the limits of the factories of the scopes.
+     *
+     * @param selectors the selectors of the comparisons of this factory
+     * @param prefix    the prefix of the scope of this factory, or an empty string for the root factory
+     */
+    private void checkLimits( final List<String> selectors, final String prefix ) {
         if ( maxComparisons > 0 && selectors.size() > maxComparisons ) {
-            throw new RsqlLimitExceededException( maxComparisons, selectors.size(), "" );
+            throw new RsqlLimitExceededException( maxComparisons, selectors.size(), prefix );
         }
         for ( final var scope : scopes ) {
-            final var limit = scope.factory().maxComparisons;
-            final var count = (int) selectors.stream()
-                    .filter( scope::contains )
-                    .count();
-            if ( limit > 0 && count > limit ) {
-                throw new RsqlLimitExceededException( limit, count, scope.prefix() );
+            final var scoped = selectors.stream()
+                    .filter( selector -> scopeOf( selector ) == scope )
+                    .map( scope::strip )
+                    .toList();
+            if ( !scoped.isEmpty() ) {
+                scope.factory()
+                        .checkLimits( scoped, prefix + scope.prefix() );
             }
         }
+    }
+
+    /**
+     * The first scope which contains the selector, or {@code null}.
+     */
+    private RsqlScope scopeOf( final String selector ) {
+        return scopes.stream()
+                .filter( scope -> scope.contains( selector ) )
+                .findFirst()
+                .orElse( null );
     }
 
     QueryElement toFilter( final Node node ) {

@@ -53,6 +53,11 @@ public class Rules {
         /**
          * Create a rule which matches the entities with at least one element of the collection which matches the
          * element filter. All conditions of the element filter apply to the same element (see {@link ExistsFilter}).
+         * <p>
+         * The element filter is not part of the {@link FilterRule#name() name} or the
+         * {@link FilterRule#parameters() parameters} of the rule. To serialize the rule into a cursor, give it a name
+         * (see {@link RuleCreator#name(String)}) which identifies the rule and its element filter, and register a rule
+         * factory for this name which creates the rule again. A rule without name cannot be serialized.
          *
          * @param elementFilter the filter of the element, with attributes of the element type
          * @return the rule
@@ -65,6 +70,11 @@ public class Rules {
         /**
          * Create a rule which matches the entities without an element of the collection which matches the element
          * filter (see {@link ExistsFilter}).
+         * <p>
+         * The element filter is not part of the {@link FilterRule#name() name} or the
+         * {@link FilterRule#parameters() parameters} of the rule. To serialize the rule into a cursor, give it a name
+         * (see {@link RuleCreator#name(String)}) which identifies the rule and its element filter, and register a rule
+         * factory for this name which creates the rule again. A rule without name cannot be serialized.
          *
          * @param elementFilter the filter of the element, with attributes of the element type
          * @return the rule
@@ -97,7 +107,7 @@ public class Rules {
             return new FilterRule() {
                 @Override
                 public Predicate toPredicate( final QueryBuilder cqb ) {
-                    final var subquery = cqb.query().subquery( Long.class );
+                    final var subquery = cqb.subquery( Long.class );
                     final var subRoot = subquery.from( attribute.getDeclaringType().getJavaType() );
                     final var cb = cqb.cb();
                     subquery.select( cb.literal( 1L ) )
@@ -122,7 +132,7 @@ public class Rules {
             return new FilterRule() {
                 @Override
                 public Predicate toPredicate( final QueryBuilder cqb ) {
-                    final var subquery = cqb.query().subquery( Long.class );
+                    final var subquery = cqb.subquery( Long.class );
                     final var subRoot = subquery.from( attribute.getDeclaringType().getJavaType() );
                     final var cb = cqb.cb();
                     subquery.select( cb.literal( 1L ) )

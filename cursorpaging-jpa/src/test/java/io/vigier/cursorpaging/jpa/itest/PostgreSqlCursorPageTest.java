@@ -5,6 +5,7 @@ import io.vigier.cursorpaging.jpa.*;
 import io.vigier.cursorpaging.jpa.bootstrap.CursorPageRepositoryFactoryBean;
 import io.vigier.cursorpaging.jpa.filter.FilterBuilder;
 import io.vigier.cursorpaging.jpa.impl.JpaMetamodelAttributeResolver;
+import io.vigier.cursorpaging.jpa.filter.FilterType;
 import io.vigier.cursorpaging.jpa.itest.config.JpaConfig;
 import io.vigier.cursorpaging.jpa.itest.model.*;
 import io.vigier.cursorpaging.jpa.itest.repository.DataRecordRepository;
@@ -1379,5 +1380,42 @@ class PostgreSqlCursorPageTest {
         assertThat( result ).map( DataRecord::getId )
                 .hasSize( (int) expected )
                 .doesNotHaveDuplicates();
+    }
+
+    @Test
+    void shouldApplyRuleWithOwnSubqueryWithinSubquery() {
+        defaultData( NAMES.length * 2 );
+        final var allWithoutTag = dataRecordRepository.findAll()
+                .stream()
+                .filter( r -> r.getTags().isEmpty() )
+                .toList();
+        final var isEmpty = Rules.where( DataRecord_.tags ).isEmpty();
+        // EXISTS ( select 1 from DataRecord d where d = root and <tags of d are empty> )
+        final var nested = FilterRule.of( qb -> {
+            final var subquery = qb.subquery( Long.class );
+            final var subRoot = subquery.from( DataRecord.class );
+            final var subPredicate = isEmpty.toPredicate( qb.forSubquery( subquery, subRoot ) );
+            subquery.select( qb.cb().literal( 1L ) ).where( qb.cb().equal( subRoot, qb.root() ), subPredicate );
+            return qb.cb().exists( subquery );
+        } );
+
+        assertThat( loadAllPages( nested ) ).containsExactlyInAnyOrderElementsOf( allWithoutTag );
+    }
+
+    @Test
+    void shouldFilterWithEscapedLikePattern() {
+        defaultData( NAMES.length );
+        final var plain = loadAllPages( Filter.create( b -> b.attribute( DataRecord_.name ).like( "Alp%" ) ) );
+
+        final var escaped = loadAllPages( Filter.create( b -> b.attribute( Attribute.of( DataRecord_.name ) )
+                .type( FilterType.LIKE_ESCAPED )
+                .values( List.of( "Alp%" ) ) ) );
+        final var literalPercent = loadAllPages( Filter.create( b -> b.attribute( Attribute.of( DataRecord_.name ) )
+                .type( FilterType.LIKE_ESCAPED )
+                .values( List.of( "Alp\\%" ) ) ) );
+
+        assertThat( plain ).isNotEmpty();
+        assertThat( escaped ).containsExactlyInAnyOrderElementsOf( plain );
+        assertThat( literalPercent ).isEmpty();
     }
 }

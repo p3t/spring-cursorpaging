@@ -72,21 +72,21 @@ class RsqlFilterFactoryTest {
                 Arguments.of( "name=out=(Alice,Bob)", "name", String.class, FilterType.NOT_EQUAL_TO,
                         List.of( "Alice", "Bob" ) ),
                 // wildcards are translated into LIKE patterns
-                Arguments.of( "name==Jo*", "name", String.class, FilterType.LIKE, List.of( "Jo%" ) ),
-                Arguments.of( "name==*ohn*", "name", String.class, FilterType.LIKE, List.of( "%ohn%" ) ),
-                Arguments.of( "name!=Jo*", "name", String.class, FilterType.NOT_LIKE, List.of( "Jo%" ) ),
+                Arguments.of( "name==Jo*", "name", String.class, FilterType.LIKE_ESCAPED, List.of( "Jo%" ) ),
+                Arguments.of( "name==*ohn*", "name", String.class, FilterType.LIKE_ESCAPED, List.of( "%ohn%" ) ),
+                Arguments.of( "name!=Jo*", "name", String.class, FilterType.NOT_LIKE_ESCAPED, List.of( "Jo%" ) ),
                 // an escaped asterisk stays a literal one
                 Arguments.of( "name==Jo\\*hn", "name", String.class, FilterType.EQUAL_TO, List.of( "Jo*hn" ) ),
                 // SQL LIKE special characters are escaped
-                Arguments.of( "name==10%_off\\path*", "name", String.class, FilterType.LIKE,
+                Arguments.of( "name==10%_off\\path*", "name", String.class, FilterType.LIKE_ESCAPED,
                         List.of( "10\\%\\_off\\\\path%" ) ),
-                Arguments.of( "name==Jo\\*hn*", "name", String.class, FilterType.LIKE, List.of( "Jo*hn%" ) ),
+                Arguments.of( "name==Jo\\*hn*", "name", String.class, FilterType.LIKE_ESCAPED, List.of( "Jo*hn%" ) ),
                 // map entries
                 Arguments.of( "labels.color==red", "labels.color", String.class, FilterType.EQUAL_TO,
                         List.of( "red" ) ),
                 Arguments.of( "labels.color=out=(red,blue)", "labels.color", String.class, FilterType.NOT_EQUAL_TO,
                         List.of( "red", "blue" ) ),
-                Arguments.of( "labels.color==re*", "labels.color", String.class, FilterType.LIKE,
+                Arguments.of( "labels.color==re*", "labels.color", String.class, FilterType.LIKE_ESCAPED,
                         List.of( "re%" ) ),
                 // integer type conversion
                 Arguments.of( "age==42", "age", Integer.class, FilterType.EQUAL_TO, List.of( 42 ) ),
@@ -345,6 +345,38 @@ class RsqlFilterFactoryTest {
     }
 
     @Test
+    void shouldInheritValueConverterWhichIsSetAfterCollectionScope() {
+        final var scoped = factory.withCollectionScope( "item.", "items" )
+                .withValueConverter( ( attribute, value ) -> value.toUpperCase() );
+
+        final var exists = (ExistsFilter<?>) scoped.toFilter( "item.sku==x" );
+
+        assertThat( values( (Filter) exists.elementFilter() ) ).containsExactly( "X" );
+    }
+
+    @Test
+    void shouldReportInvalidValueOfScopeWithPrefix() {
+        final var scoped = factory.withCollectionScope( "item.", "items" );
+
+        assertThatThrownBy( () -> scoped.toFilter( "item.qty==abc" ) ).isInstanceOf(
+                        RsqlInvalidValueException.class )
+                .hasMessage( "Invalid value 'abc' for selector 'item.qty'" )
+                .satisfies( e -> assertThat( ((RsqlInvalidValueException) e).selector() ).isEqualTo( "item.qty" ) );
+    }
+
+    @Test
+    void shouldReportUnsupportedOperatorOfScopeWithPrefix() {
+        final var scoped = factory.withScope( "s.", factory.withSelector( "tag", c -> {
+            throw new RsqlUnsupportedOperatorException( c.selector(), c.operator()
+                    .getSymbol() );
+        } ), f -> f );
+
+        assertThatThrownBy( () -> scoped.toFilter( "s.tag=gt=x" ) ).isInstanceOf(
+                        RsqlUnsupportedOperatorException.class )
+                .hasMessage( "Operator =gt= is not supported for selector 's.tag'" );
+    }
+
+    @Test
     void shouldRejectCollectionScopeOfNonCollectionAttribute() {
         assertThatThrownBy( () -> factory.withCollectionScope( "x.", "name" ) ).isInstanceOf(
                         IllegalArgumentException.class )
@@ -368,7 +400,7 @@ class RsqlFilterFactoryTest {
         final var converted = (Filter) new RsqlComparison( "a", RSQLOperators.GREATER_THAN, List.of( "x" ) ).toFilter(
                 age, ( attribute, value ) -> "7" );
 
-        assertThat( like.operation() ).isEqualTo( FilterType.NOT_LIKE );
+        assertThat( like.operation() ).isEqualTo( FilterType.NOT_LIKE_ESCAPED );
         assertThat( values( like ) ).containsExactly( "Jo%" );
         assertThat( escaped.operation() ).isEqualTo( FilterType.EQUAL_TO );
         assertThat( values( escaped ) ).containsExactly( "a*b" );
@@ -404,6 +436,23 @@ class RsqlFilterFactoryTest {
         assertThatThrownBy( () -> comparison.toFilter( Attribute.of( "name", String.class ) ) ).isInstanceOf(
                         RsqlUnsupportedOperatorException.class )
                 .hasMessage( "Operator =x= is not supported for selector 'name'" );
+    }
+
+    @Test
+    void shouldReportIllegalArgumentOfSelectorHandlerAsInvalidValue() {
+        final var handled = factory.withSelector( "tag", c -> {
+            throw new IllegalArgumentException( "only == supported" );
+        } );
+
+        assertThatThrownBy( () -> handled.toFilter( "tag=gt=x" ) ).isInstanceOf( RsqlInvalidValueException.class )
+                .hasMessage( "Invalid value 'x' for selector 'tag': only == supported" );
+    }
+
+    @Test
+    void shouldResolveWildcardEscapesOfInArguments() {
+        final var filter = (Filter) factory.toFilter( "name=in=(a\\*b,c)" );
+
+        assertThat( values( filter ) ).containsExactly( "a*b", "c" );
     }
 
     @Test
@@ -504,6 +553,18 @@ class RsqlFilterFactoryTest {
                 .satisfies( e -> assertThat( ((RsqlLimitExceededException) e).scope() ).isEqualTo( "item." ) );
     }
 
+    @Test
+    void shouldLimitNumberOfComparisonsOfNestedScope() {
+        final var nested = factory.withCollectionScope( "item.", "items", f -> f.withMaxComparisons( 2 ),
+                RsqlScopeGrouping.SHARED );
+        final var limited = factory.withScope( "self.", nested, f -> f );
+
+        assertThatCode( () -> limited.toFilter( "self.item.sku==A;self.item.qty==1" ) ).doesNotThrowAnyException();
+        assertThatThrownBy( () -> limited.toFilter( "self.item.sku==A;self.item.qty==1;self.item.sku==B" ) )
+                .isInstanceOf( RsqlLimitExceededException.class )
+                .hasMessage( "The expression has 3 comparisons of 'self.item.', the maximum is 2" );
+    }
+
     // -- filter rules --
 
     @Test
@@ -549,7 +610,7 @@ class RsqlFilterFactoryTest {
         return Stream.of( //
                 Arguments.of( "items.sku!=X", FilterType.EQUAL_TO, List.of( "X" ) ),
                 Arguments.of( "items.sku=out=(X,Y)", FilterType.EQUAL_TO, List.of( "X", "Y" ) ),
-                Arguments.of( "items.sku!=X*", FilterType.LIKE, List.of( "X%" ) ) );
+                Arguments.of( "items.sku!=X*", FilterType.LIKE_ESCAPED, List.of( "X%" ) ) );
     }
 
     @ParameterizedTest
@@ -591,7 +652,7 @@ class RsqlFilterFactoryTest {
                     assertThat( and.filters()
                             .getFirst() ).isInstanceOf( FilterRule.class );
                     assertThat( ((Filter) and.filters()
-                            .get( 1 )).operation() ).isEqualTo( FilterType.LIKE );
+                            .get( 1 )).operation() ).isEqualTo( FilterType.LIKE_ESCAPED );
                 } );
     }
 
