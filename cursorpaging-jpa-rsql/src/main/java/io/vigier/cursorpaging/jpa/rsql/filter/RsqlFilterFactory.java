@@ -4,10 +4,14 @@ import cz.jirutka.rsql.parser.RSQLParser;
 import cz.jirutka.rsql.parser.RSQLParserException;
 import cz.jirutka.rsql.parser.ast.Node;
 import io.vigier.cursorpaging.jpa.AttributeResolver;
+import io.vigier.cursorpaging.jpa.Filters;
 import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.impl.JpaMetamodelAttributeResolver;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.metamodel.ManagedType;
+import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -33,7 +37,8 @@ import lombok.RequiredArgsConstructor;
  * Selectors which do not map to one attribute path can be added with
  * {@link #withSelector(String, RsqlSelectorHandler)} (e.g. a subquery), and
  * {@link #withScope(String, RsqlFilterFactory, UnaryOperator)} parses the comparisons with a prefix for another
- * entity (e.g. all conditions on one element of a collection).
+ * entity. {@link #withCollectionScope(String, String)} does this for the elements of a collection attribute, with an
+ * {@code EXISTS} subquery (all conditions on one element of the collection).
  *
  * @see <a href="https://github.com/jirutka/rsql-parser">rsql-parser</a>
  */
@@ -42,13 +47,19 @@ public final class RsqlFilterFactory<T> {
 
     private static final RSQLParser PARSER = new RSQLParser();
 
+    private final Metamodel metamodel;
+    private final ManagedType<T> rootType;
     private final AttributeResolver attributeResolver;
     private final RsqlValueConverter valueConverter;
     private final Map<String, RsqlSelectorHandler> selectorHandlers;
     private final List<RsqlScope> scopes;
 
     public static <T> RsqlFilterFactory<T> of( final EntityManager entityManager, final ManagedType<T> rootType ) {
-        return new RsqlFilterFactory<>( new JpaMetamodelAttributeResolver( entityManager.getMetamodel(), rootType ),
+        return of( entityManager.getMetamodel(), rootType );
+    }
+
+    private static <T> RsqlFilterFactory<T> of( final Metamodel metamodel, final ManagedType<T> rootType ) {
+        return new RsqlFilterFactory<>( metamodel, rootType, new JpaMetamodelAttributeResolver( metamodel, rootType ),
                 RsqlValueConverter.IDENTITY, Map.of(), List.of() );
     }
 
@@ -63,7 +74,8 @@ public final class RsqlFilterFactory<T> {
      * @return a new factory
      */
     public RsqlFilterFactory<T> withValueConverter( final RsqlValueConverter valueConverter ) {
-        return new RsqlFilterFactory<>( attributeResolver, valueConverter, selectorHandlers, scopes );
+        return new RsqlFilterFactory<>( metamodel, rootType, attributeResolver, valueConverter, selectorHandlers,
+                scopes );
     }
 
     /**
@@ -75,8 +87,8 @@ public final class RsqlFilterFactory<T> {
      * @return a new factory
      */
     public RsqlFilterFactory<T> withAttributeResolver( final UnaryOperator<AttributeResolver> customizer ) {
-        return new RsqlFilterFactory<>( customizer.apply( attributeResolver ), valueConverter, selectorHandlers,
-                scopes );
+        return new RsqlFilterFactory<>( metamodel, rootType, customizer.apply( attributeResolver ), valueConverter,
+                selectorHandlers, scopes );
     }
 
     /**
@@ -90,7 +102,8 @@ public final class RsqlFilterFactory<T> {
     public RsqlFilterFactory<T> withSelector( final String selector, final RsqlSelectorHandler handler ) {
         final var handlers = new HashMap<>( selectorHandlers );
         handlers.put( selector, handler );
-        return new RsqlFilterFactory<>( attributeResolver, valueConverter, Map.copyOf( handlers ), scopes );
+        return new RsqlFilterFactory<>( metamodel, rootType, attributeResolver, valueConverter,
+                Map.copyOf( handlers ), scopes );
     }
 
     /**
@@ -136,7 +149,62 @@ public final class RsqlFilterFactory<T> {
             final UnaryOperator<QueryElement> wrapper, final RsqlScopeGrouping grouping ) {
         final var newScopes = new ArrayList<>( scopes );
         newScopes.add( new RsqlScope( prefix, scopeFactory, wrapper, grouping ) );
-        return new RsqlFilterFactory<>( attributeResolver, valueConverter, selectorHandlers, List.copyOf( newScopes ) );
+        return new RsqlFilterFactory<>( metamodel, rootType, attributeResolver, valueConverter, selectorHandlers,
+                List.copyOf( newScopes ) );
+    }
+
+    /**
+     * Create a copy of this factory with a scope for the elements of a collection attribute (one-to-many or
+     * many-to-many association): comparisons whose selector starts with the prefix address the attributes of the
+     * element, e.g. with {@code withCollectionScope( "item.", "items" )} the expression
+     * {@code item.sku==A;item.qty=gt=2} selects the entities with one item with SKU {@code A} and a quantity greater
+     * than 2. The scope filter is an {@code EXISTS} subquery (see {@link Filters#exists}), so each entity is returned
+     * once.
+     * <p>
+     * The comparisons are parsed with a factory of the element type, which uses the value converter of this factory.
+     * Same as {@link #withCollectionScope(String, String, UnaryOperator, RsqlScopeGrouping)} without customizer and with
+     * {@link RsqlScopeGrouping#SHARED}.
+     *
+     * @param prefix     the selector prefix, e.g. {@code item.}
+     * @param collection the name of the collection attribute of this factory's entity, e.g. {@code items}
+     * @return a new factory
+     * @throws IllegalArgumentException if the attribute is not a collection of entities
+     */
+    public RsqlFilterFactory<T> withCollectionScope( final String prefix, final String collection ) {
+        return withCollectionScope( prefix, collection, UnaryOperator.identity(), RsqlScopeGrouping.SHARED );
+    }
+
+    /**
+     * Create a copy of this factory with a scope for the elements of a collection attribute, see
+     * {@link #withCollectionScope(String, String)}.
+     *
+     * @param prefix     the selector prefix, e.g. {@code item.}
+     * @param collection the name of the collection attribute of this factory's entity, e.g. {@code items}
+     * @param customizer customizes the factory of the element type, e.g. to restrict its selectors
+     * @param grouping   how the operands of the scope within an AND are combined into scope filters
+     * @return a new factory
+     * @throws IllegalArgumentException if the attribute is not a collection of entities
+     */
+    public RsqlFilterFactory<T> withCollectionScope( final String prefix, final String collection,
+            final UnaryOperator<RsqlFilterFactory<?>> customizer, final RsqlScopeGrouping grouping ) {
+        final var elementType = elementTypeOf( collection );
+        final var elementFactory = customizer.apply( of( metamodel, elementType ).withValueConverter( valueConverter ) );
+        final Class<?> elementClass = elementType.getJavaType();
+        return withScope( prefix, elementFactory, filter -> Filters.exists( collection, elementClass, filter ),
+                grouping );
+    }
+
+    private ManagedType<?> elementTypeOf( final String collection ) {
+        if ( !(rootType.getAttribute( collection ) instanceof final PluralAttribute<?, ?, ?> plural)
+                || plural.getCollectionType() == PluralAttribute.CollectionType.MAP
+                || plural.getElementType()
+                .getPersistenceType() != Type.PersistenceType.ENTITY ) {
+            throw new IllegalArgumentException(
+                    "Not a collection of entities: %s.%s".formatted( rootType.getJavaType()
+                            .getSimpleName(), collection ) );
+        }
+        return metamodel.managedType( plural.getElementType()
+                .getJavaType() );
     }
 
     public QueryElement toFilter( final String rsql ) {

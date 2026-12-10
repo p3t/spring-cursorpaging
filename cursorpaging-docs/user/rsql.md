@@ -178,22 +178,53 @@ public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityMa
 
 Some selectors do not map to one attribute path, e.g. a condition on a collection that needs a subquery, or an OR
 over two paths. Register a `RsqlSelectorHandler` for such a selector. The handler gets the `RsqlComparison`
-(selector, operator, raw arguments) and returns any `QueryElement`, e.g. a `FilterRule`:
+(selector, operator, raw arguments) and returns any `QueryElement`, e.g. a `FilterRule`.
+
+`comparison.toFilter( attribute )` creates the filter of the comparison on any attribute, with the same semantics as a
+normal selector (operator mapping, `*` wildcards, value conversion). With `Filters.exists` / `Filters.notExists`, a
+selector `tag` can match "has one of the tags" and, if negated, "has none of the tags":
 
 ```java
+private static final Attribute TAG_NAME = Attribute.of( "name", String.class );
+
 return RsqlFilterFactory.of( entityManager, DataRecord.class )
         .withSelector( "tag", comparison -> comparison.isNegated()
-                                            ? new NoTagRule( comparison.values() )
-                                            : new TagRule( comparison.values() ) );
+            ? Filters.notExists( "tags", Tag.class, comparison.negate().toFilter( TAG_NAME ) )
+            : Filters.exists( "tags", Tag.class, comparison.toFilter( TAG_NAME ) ) );
 ```
 
-`RsqlComparison` provides `isNegated()`, `isEquality()`, `hasWildcard()`, `values()` (wildcard escapes resolved)
-and `likePatterns()`. The value converter is not applied to the arguments of a handler.
+`RsqlComparison` also provides `isNegated()`, `isEquality()`, `hasWildcard()`, `values()` (wildcard escapes resolved),
+`likePatterns()` and `negate()` (swaps `==`/`!=` and `=in=`/`=out=`). The value converter of the factory is not applied
+to the arguments of a handler; pass one to `toFilter( attribute, valueConverter )` if needed.
 
 ## Scopes
 
 A scope parses all comparisons with a selector prefix with the factory of another entity, and wraps the result. Use
-it if several conditions must apply to the same element of a collection (e.g. an `EXISTS` subquery):
+it if several conditions must apply to the same element of a collection.
+
+For a collection attribute (one-to-many or many-to-many association), `withCollectionScope` creates the factory of the
+element type and wraps the result into an `EXISTS` subquery (see `Filters.exists`), so each entity is returned once:
+
+```java
+return RsqlFilterFactory.of( entityManager, Order.class )
+        .withCollectionScope( "item.", "items" );    // item.sku==A;item.qty=gt=2
+```
+
+The element factory uses the value converter of the factory. A customizer can restrict or extend it:
+
+```java
+return RsqlFilterFactory.of( entityManager, Order.class )
+        .withCollectionScope( "item.", "items",
+                itemFactory -> itemFactory.withAttributeResolver( resolver -> selector -> {
+                    if ( !Set.of( "sku", "qty" ).contains( selector ) ) {
+                        throw new IllegalArgumentException( "Unsupported selector: item." + selector );
+                    }
+                    return resolver.resolve( selector );
+                } ),
+                RsqlScopeGrouping.SHARED );
+```
+
+For other cases, `withScope` takes any factory and a wrapper which creates the filter of the root entity:
 
 ```java
 final var itemFactory = RsqlFilterFactory.of( entityManager, Item.class );
@@ -218,7 +249,7 @@ scope forms its own scope filter:
 
 ```java
 return RsqlFilterFactory.of( entityManager, Order.class )
-        .withScope( "item.", itemFactory, ItemExistsRule::new, RsqlScopeGrouping.PER_AND_GROUP );
+        .withCollectionScope( "item.", "items", itemFactory -> itemFactory, RsqlScopeGrouping.PER_AND_GROUP );
 ```
 
 | Expression                                                   | Scope filters                                     |

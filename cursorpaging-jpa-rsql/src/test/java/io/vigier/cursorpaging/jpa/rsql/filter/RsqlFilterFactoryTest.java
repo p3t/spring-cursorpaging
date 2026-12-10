@@ -8,9 +8,11 @@ import io.vigier.cursorpaging.jpa.Filters;
 import io.vigier.cursorpaging.jpa.QueryBuilder;
 import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.filter.AndFilter;
+import io.vigier.cursorpaging.jpa.filter.ExistsFilter;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
 import io.vigier.cursorpaging.jpa.filter.OrFilter;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestEntity;
+import io.vigier.cursorpaging.jpa.rsql.filter.model.TestItem;
 import io.vigier.cursorpaging.jpa.rsql.filter.model.TestMetaModel;
 import java.time.Instant;
 import jakarta.persistence.criteria.Predicate;
@@ -288,6 +290,94 @@ class RsqlFilterFactoryTest {
         final var result = (ScopeFilter) perAndGroup().toFilter( "(sub.name==A);(sub.age==1)" );
 
         assertThat( names( result.inner() ) ).containsExactly( "name", "age" );
+    }
+
+    // -- collection scopes --
+
+    @Test
+    void shouldCreateExistsFilterForCollectionScope() {
+        final AndFilter result = (AndFilter) factory.withCollectionScope( "item.", "items" )
+                .toFilter( "name==A;item.sku==X;item.qty=gt=2" );
+
+        assertThat( result.filters() ).hasSize( 2 );
+        final var exists = (ExistsFilter<?>) result.filters()
+                .get( 1 );
+        assertThat( exists.collection() ).isEqualTo( "items" );
+        assertThat( exists.elementType() ).isEqualTo( TestItem.class );
+        assertThat( exists.negated() ).isFalse();
+        assertThat( names( exists.elementFilter() ) ).containsExactly( "sku", "qty" );
+        assertThat( values( (Filter) ((AndFilter) exists.elementFilter()).filters()
+                .get( 1 ) ) ).containsExactly( 2 );
+    }
+
+    @Test
+    void shouldCreateExistsFilterPerAndGroupForCollectionScope() {
+        final AndFilter result = (AndFilter) factory.withCollectionScope( "item.", "items", f -> f,
+                        RsqlScopeGrouping.PER_AND_GROUP )
+                .toFilter( "(item.sku==X;item.qty=gt=2);(item.sku==Y;item.qty=gt=5)" );
+
+        assertThat( result.filters() ).hasSize( 2 )
+                .allSatisfy( f -> assertThat( f ).isInstanceOf( ExistsFilter.class ) );
+    }
+
+    @Test
+    void shouldCustomizeFactoryOfCollectionScopeAndInheritValueConverter() {
+        final var scoped = factory.withValueConverter( ( attribute, value ) -> value.toUpperCase() )
+                .withCollectionScope( "item.", "items", f -> f.withAttributeResolver( resolver -> selector -> {
+                    if ( !"sku".equals( selector ) ) {
+                        throw new IllegalArgumentException( "Unsupported selector: item." + selector );
+                    }
+                    return resolver.resolve( selector );
+                } ), RsqlScopeGrouping.SHARED );
+
+        final var exists = (ExistsFilter<?>) scoped.toFilter( "item.sku==x" );
+
+        assertThat( values( (Filter) exists.elementFilter() ) ).containsExactly( "X" );
+        assertThatThrownBy( () -> scoped.toFilter( "item.qty==1" ) ).isInstanceOf( IllegalArgumentException.class )
+                .hasMessage( "Unsupported selector: item.qty" );
+    }
+
+    @Test
+    void shouldRejectCollectionScopeOfNonCollectionAttribute() {
+        assertThatThrownBy( () -> factory.withCollectionScope( "x.", "name" ) ).isInstanceOf(
+                        IllegalArgumentException.class )
+                .hasMessage( "Not a collection of entities: TestEntity.name" );
+        assertThatThrownBy( () -> factory.withCollectionScope( "x.", "labels" ) ).isInstanceOf(
+                IllegalArgumentException.class );
+    }
+
+    // -- comparison filters for handlers --
+
+    @Test
+    void shouldCreateFilterOfComparisonOnAttribute() {
+        final var name = Attribute.of( "name", String.class );
+        final var age = Attribute.of( "age", Integer.class );
+
+        final var like = (Filter) new RsqlComparison( "n", RSQLOperators.NOT_EQUAL, List.of( "Jo*" ) ).toFilter(
+                name );
+        final var escaped = (Filter) new RsqlComparison( "n", RSQLOperators.EQUAL, List.of( "a\\*b" ) ).toFilter(
+                name );
+        final var in = (Filter) new RsqlComparison( "a", RSQLOperators.IN, List.of( "1", "2" ) ).toFilter( age );
+        final var converted = (Filter) new RsqlComparison( "a", RSQLOperators.GREATER_THAN, List.of( "x" ) ).toFilter(
+                age, ( attribute, value ) -> "7" );
+
+        assertThat( like.operation() ).isEqualTo( FilterType.NOT_LIKE );
+        assertThat( values( like ) ).containsExactly( "Jo%" );
+        assertThat( escaped.operation() ).isEqualTo( FilterType.EQUAL_TO );
+        assertThat( values( escaped ) ).containsExactly( "a*b" );
+        assertThat( values( in ) ).containsExactly( 1, 2 );
+        assertThat( values( converted ) ).containsExactly( 7 );
+    }
+
+    @Test
+    void shouldNegateEqualityComparison() {
+        final var comparison = new RsqlComparison( "tag", RSQLOperators.NOT_IN, List.of( "a", "b" ) );
+
+        assertThat( comparison.negate() ).isEqualTo( new RsqlComparison( "tag", RSQLOperators.IN, List.of( "a", "b" ) ) );
+        assertThat( comparison.negate()
+                .negate() ).isEqualTo( comparison );
+        assertThatThrownBy( () -> new RsqlComparison( "a", RSQLOperators.GREATER_THAN, List.of( "1" ) ).negate() )
+                .isInstanceOf( UnsupportedOperationException.class );
     }
 
     private static List<String> names( final QueryElement element ) {

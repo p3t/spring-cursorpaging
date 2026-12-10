@@ -7,6 +7,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.metamodel.ManagedType;
 import jakarta.persistence.metamodel.MapAttribute;
 import jakarta.persistence.metamodel.Metamodel;
+import jakarta.persistence.metamodel.PluralAttribute;
+import jakarta.persistence.metamodel.SetAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
 import jakarta.persistence.metamodel.Type;
 import java.time.Instant;
@@ -29,6 +31,9 @@ public class TestMetaModel {
         lenient().when( entityManager.getMetamodel() )
                 .thenReturn( metamodel );
 
+        lenient().when( entityType.getJavaType() )
+                .thenReturn( TestEntity.class );
+
         // Root entity attributes
         mockAttribute( entityType, "name", String.class );
         mockAttribute( entityType, "age", Integer.class );
@@ -41,6 +46,17 @@ public class TestMetaModel {
                 .thenReturn( auditInfoType );
         mockAttribute( auditInfoType, "createdAt", Instant.class );
         mockAttribute( auditInfoType, "modifiedAt", Instant.class );
+
+        // Collection 'items' of the entity TestItem
+        mockSetAttribute( entityType, "items", TestItem.class );
+        final ManagedType<TestItem> itemType = mock();
+        lenient().when( metamodel.managedType( TestItem.class ) )
+                .thenReturn( itemType );
+        lenient().when( itemType.getJavaType() )
+                .thenReturn( TestItem.class );
+        mockAttribute( itemType, "sku", String.class );
+        mockAttribute( itemType, "qty", Integer.class );
+        mockAttribute( itemType, "deliveredAt", Instant.class );
     }
 
     /**
@@ -66,6 +82,25 @@ public class TestMetaModel {
     }
 
     // -- internal helper --
+
+    @SuppressWarnings({"unchecked", "rawtypes"}) // unchecked cast of attr to SetAttribute
+    private static <X, E> void mockSetAttribute( final ManagedType<X> managedType, final String name,
+            final Class<E> elementClass ) {
+        final SetAttribute<X, E> attr = mock();
+        final Type<E> elementType = mock();
+        lenient().when( attr.getName() )
+                .thenReturn( name );
+        lenient().when( attr.getCollectionType() )
+                .thenReturn( PluralAttribute.CollectionType.SET );
+        lenient().when( attr.getElementType() )
+                .thenReturn( elementType );
+        lenient().when( elementType.getJavaType() )
+                .thenReturn( elementClass );
+        lenient().when( elementType.getPersistenceType() )
+                .thenReturn( Type.PersistenceType.ENTITY );
+        lenient().when( managedType.getAttribute( name ) )
+                .thenReturn( (SetAttribute) attr );
+    }
 
     @SuppressWarnings({"unchecked", "rawtypes"}) // unchecked cast of attr to MapAttribute
     private static <X> void mockMapAttribute( final ManagedType<X> managedType, final String name ) {

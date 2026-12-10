@@ -1,6 +1,7 @@
 package io.vigier.cursorpaging.jpa.rsql.filter.model;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -13,5 +14,6 @@ public class TestEntity {
     private Integer age;
     private AuditInfo auditInfo;
     private Map<String, String> labels;
+    private Set<TestItem> items;
 }
 
