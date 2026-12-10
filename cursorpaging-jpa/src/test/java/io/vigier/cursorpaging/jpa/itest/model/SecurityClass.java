@@ -3,7 +3,9 @@ package io.vigier.cursorpaging.jpa.itest.model;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import java.util.Set;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
@@ -29,6 +31,13 @@ public class SecurityClass implements Comparable<SecurityClass> {
 
     @Column( name = "name" )
     private String name;
+
+    /**
+     * Inverse side of {@link AccessEntry#getSecurityClass()} (read-only, used in filters).
+     */
+    @OneToMany( mappedBy = "securityClass" )
+    @ToString.Exclude
+    private Set<AccessEntry> accessEntries;
 
     @Override
     public int compareTo( final SecurityClass o ) {

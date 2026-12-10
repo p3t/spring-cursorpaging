@@ -38,6 +38,8 @@ class FromDtoMapper<E> {
             Map.entry( Cursor.FilterType.LT, FilterType.LESS_THAN ), //
             Map.entry( Cursor.FilterType.LIKE, FilterType.LIKE ), //
             Map.entry( Cursor.FilterType.NOT_LIKE, FilterType.NOT_LIKE ), //
+            Map.entry( Cursor.FilterType.LIKE_ESCAPED, FilterType.LIKE_ESCAPED ), //
+            Map.entry( Cursor.FilterType.NOT_LIKE_ESCAPED, FilterType.NOT_LIKE_ESCAPED ), //
             Map.entry( Cursor.FilterType.GE, FilterType.GREATER_THAN_OR_EQUAL_TO ), //
             Map.entry( Cursor.FilterType.LE, FilterType.LESS_THAN_OR_EQUAL_TO ), //
             Map.entry( Cursor.FilterType.UNRECOGNIZED, FilterType.EQUAL_TO ), //
@@ -73,7 +75,8 @@ class FromDtoMapper<E> {
                     p -> parameters.put( p.getName(), p.getValuesList().stream().map( Value::getValue ).toList() ) );
             return factory.apply( parameters );
         }
-        return null;
+        throw new IllegalArgumentException( ("No filter rule factory registered for the rule '%s', the rule cannot be "
+                + "restored from the cursor").formatted( rule.getName() ) );
     }
 
     private Collection<Position> positions() {

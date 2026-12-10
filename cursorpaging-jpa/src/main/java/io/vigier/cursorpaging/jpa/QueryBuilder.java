@@ -5,6 +5,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Function;
@@ -46,6 +47,32 @@ public interface QueryBuilder {
     <E> Root<E> root();
 
     /**
+     * Create a subquery, e.g. for an {@code EXISTS} condition. Within the predicates of a subquery (see
+     * {@link #forSubquery(Subquery, Root)}), the subquery is nested into that subquery.
+     *
+     * @param type the result type of the subquery
+     * @param <T>  the result type
+     * @return the new subquery
+     */
+    default <T> Subquery<T> subquery( final Class<T> type ) {
+        return query().subquery( type );
+    }
+
+    /**
+     * Create a query builder for the predicates of a subquery, e.g. to apply a {@link QueryElement} of another entity
+     * in an {@code EXISTS} subquery. The predicates of the returned builder use the given root. The methods which modify
+     * the query ({@code andWhere}, {@code orWhere}, {@code orderBy}) still modify the main query.
+     *
+     * @param subquery the subquery
+     * @param root     the root of the subquery the predicates apply to
+     * @param <C>      the entity type of the root
+     * @return the query builder for the subquery
+     */
+    default <C> QueryBuilder forSubquery( final Subquery<?> subquery, final Root<C> root ) {
+        throw new UnsupportedOperationException( "Subqueries are not supported by " + getClass().getName() );
+    }
+
+    /**
      * Low level access to the entity manager
      *
      * @return the entity manager
@@ -69,6 +96,19 @@ public interface QueryBuilder {
      * @return the created predicate
      */
     Predicate isLike( final Attribute attribute, final String value );
+
+    /**
+     * Get an "is-like" predicate with an escape character, i.e. the escape character followed by {@code %}, {@code _}
+     * or the escape character matches that character literally.
+     *
+     * @param attribute the attribute
+     * @param value     the pattern
+     * @param escape    the escape character of the pattern
+     * @return the created predicate
+     */
+    default Predicate isLike( final Attribute attribute, final String value, final char escape ) {
+        throw new UnsupportedOperationException( "LIKE with escape character is not supported by " + getClass().getName() );
+    }
 
     /**
      * Get a greater than predicate for the given attribute and value

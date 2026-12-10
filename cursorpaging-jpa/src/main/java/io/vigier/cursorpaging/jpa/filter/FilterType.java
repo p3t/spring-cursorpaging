@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
 import java.util.List;
+import java.util.function.Function;
 
 @RequiredArgsConstructor
 @Getter
@@ -32,12 +33,29 @@ public enum FilterType implements FilterOperation {
      * {@link QueryBuilder#noneMatch}).
      */
     NOT_LIKE( FilterType::notLike ),
+    /**
+     * Like {@link #LIKE}, with a backslash as escape character: {@code \%}, {@code \_} and {@code \\} match
+     * {@code %}, {@code _} and {@code \} literally. Unlike {@link #LIKE}, the meaning of a backslash does not depend on
+     * the database.
+     */
+    LIKE_ESCAPED( FilterType::likeEscaped ),
+    /**
+     * Negation of {@link #LIKE_ESCAPED}: matches when the attribute is like none of the given patterns. For an
+     * attribute of a collection it matches the entities without any element like one of the patterns (see
+     * {@link QueryBuilder#noneMatch}).
+     */
+    NOT_LIKE_ESCAPED( FilterType::notLikeEscaped ),
     ALWAYS( FilterType::always ) {
         @Override
         public boolean isEmpty( final Filter filter ) {
             return false; // does not need values
         }
     };
+
+    /**
+     * The escape character of {@link #LIKE_ESCAPED} and {@link #NOT_LIKE_ESCAPED} patterns.
+     */
+    public static final char LIKE_ESCAPE = '\\';
 
     private final FilterOperation operation;
 
@@ -101,9 +119,24 @@ public enum FilterType implements FilterOperation {
 
     private static Predicate like( final QueryBuilder qb, final Attribute attribute,
             final List<? extends Comparable<?>> values ) {
+        return anyLike( qb, values, v -> qb.isLike( attribute, v ) );
+    }
+
+    private static Predicate notLikeEscaped( final QueryBuilder qb, final Attribute attribute,
+            final List<? extends Comparable<?>> values ) {
+        return qb.noneMatch( attribute, q -> likeEscaped( q, attribute, values ) );
+    }
+
+    private static Predicate likeEscaped( final QueryBuilder qb, final Attribute attribute,
+            final List<? extends Comparable<?>> values ) {
+        return anyLike( qb, values, v -> qb.isLike( attribute, v, LIKE_ESCAPE ) );
+    }
+
+    private static Predicate anyLike( final QueryBuilder qb, final List<? extends Comparable<?>> values,
+            final Function<String, Predicate> like ) {
         final var predicates = values.stream()
                 .map( Object::toString )
-                .map( v -> qb.isLike( attribute, v ) )
+                .map( like )
                 .toArray( Predicate[]::new );
         if ( predicates.length > 1 ) {
             return qb.cb().or( predicates );

@@ -2,20 +2,23 @@ package io.vigier.cursorpaging.jpa.rsql.filter;
 
 import cz.jirutka.rsql.parser.ast.AndNode;
 import cz.jirutka.rsql.parser.ast.ComparisonNode;
-import cz.jirutka.rsql.parser.ast.ComparisonOperator;
+import cz.jirutka.rsql.parser.ast.LogicalNode;
+import cz.jirutka.rsql.parser.ast.Node;
 import cz.jirutka.rsql.parser.ast.OrNode;
-import cz.jirutka.rsql.parser.ast.RSQLOperators;
 import cz.jirutka.rsql.parser.ast.RSQLVisitor;
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.AttributeResolver;
-import io.vigier.cursorpaging.jpa.Filter;
+import io.vigier.cursorpaging.jpa.FilterRule;
 import io.vigier.cursorpaging.jpa.Filters;
 import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
-import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.core.convert.support.DefaultConversionService;
+import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Visitor that converts an RSQL AST into a {@link QueryElement} tree (using {@link Filters}).
@@ -25,184 +28,262 @@ import org.springframework.core.convert.support.DefaultConversionService;
  * {@code =out=}, combined with {@code ;} (and), {@code ,} (or) and parentheses for grouping.
  * <p>
  * Arguments of {@code ==} and {@code !=} on string attributes may contain {@code *} wildcards, which are translated
- * into a {@link FilterType#LIKE} / {@link FilterType#NOT_LIKE} condition (see {@link #toLikePattern(String)}).
+ * into a {@link FilterType#LIKE_ESCAPED} / {@link FilterType#NOT_LIKE_ESCAPED} condition (see {@link RsqlWildcards#toLikePattern(String)}).
  * <p>
- * Values are converted to the attribute's target type via {@link DefaultConversionService} (extended with common
- * temporal converters).
+ * Values are converted to the attribute's target type (see {@link RsqlComparison#toFilter(Attribute, RsqlValueConverter)}).
+ * <p>
+ * Comparisons of a selector with a {@link RsqlSelectorHandler} are created by the handler. Comparisons of a
+ * {@link RsqlScope} are grouped (see {@link RsqlFilterFactory#withScope}) and created by the factory of the scope.
  */
 class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
 
-    private static final DefaultConversionService CONVERSION_SERVICE = createConversionService();
-
-    private static final char WILDCARD = '*';
-    private static final char ESCAPE = '\\';
-    private static final char SQL_WILDCARD = '%';
-    private static final char SQL_SINGLE_CHAR_WILDCARD = '_';
-    private static final String ESCAPED_WILDCARD = "" + ESCAPE + WILDCARD;
-
-    private static final Map<ComparisonOperator, FilterType> OPERATOR_MAP = Map.of( //
-            RSQLOperators.EQUAL, FilterType.EQUAL_TO, //
-            RSQLOperators.NOT_EQUAL, FilterType.NOT_EQUAL_TO, //
-            RSQLOperators.IN, FilterType.EQUAL_TO, //
-            RSQLOperators.NOT_IN, FilterType.NOT_EQUAL_TO, //
-            RSQLOperators.GREATER_THAN, FilterType.GREATER_THAN, //
-            RSQLOperators.GREATER_THAN_OR_EQUAL, FilterType.GREATER_THAN_OR_EQUAL_TO, //
-            RSQLOperators.LESS_THAN, FilterType.LESS_THAN, //
-            RSQLOperators.LESS_THAN_OR_EQUAL, FilterType.LESS_THAN_OR_EQUAL_TO );
-
-    /**
-     * Operators for which a {@code *} in the argument is interpreted as a wildcard.
-     */
-    private static final Map<ComparisonOperator, FilterType> WILDCARD_OPERATOR_MAP = Map.of( //
-            RSQLOperators.EQUAL, FilterType.LIKE, //
-            RSQLOperators.NOT_EQUAL, FilterType.NOT_LIKE );
-
     private final AttributeResolver resolver;
     private final RsqlValueConverter valueConverter;
+    private final Map<String, RsqlSelectorHandler> selectorHandlers;
+    private final List<RsqlScope> scopes;
+    /**
+     * The allowed selectors, or {@code null} if all attribute paths are allowed.
+     */
+    private final RsqlSelectors selectors;
+    private final Supplier<List<String>> supportedSelectors;
+    /**
+     * Creates the filters of paths through collections, or {@code null} if not supported.
+     */
+    private final RsqlCollectionPaths collectionPaths;
 
     RsqlFilterVisitor( final AttributeResolver resolver ) {
-        this( resolver, RsqlValueConverter.IDENTITY );
+        this( resolver, RsqlValueConverter.IDENTITY, Map.of(), List.of(), null, List::of, null );
     }
 
-    RsqlFilterVisitor( final AttributeResolver resolver, final RsqlValueConverter valueConverter ) {
+    RsqlFilterVisitor( final AttributeResolver resolver, final RsqlValueConverter valueConverter,
+            final Map<String, RsqlSelectorHandler> selectorHandlers, final List<RsqlScope> scopes,
+            final RsqlSelectors selectors, final Supplier<List<String>> supportedSelectors,
+            final RsqlCollectionPaths collectionPaths ) {
+        this.collectionPaths = collectionPaths;
         this.resolver = resolver;
         this.valueConverter = valueConverter;
+        this.selectorHandlers = selectorHandlers;
+        this.scopes = scopes;
+        this.selectors = selectors;
+        this.supportedSelectors = supportedSelectors;
     }
 
     @Override
     public QueryElement visit( final AndNode node, final Void unused ) {
-        final var elements = node.getChildren()
-                .stream()
-                .map( n -> n.accept( this ) )
-                .toList();
-        return Filters.and( elements );
+        return scopeOf( node ).filter( scope -> !hasSeparateGroup( scope, node ) )
+                .map( scope -> toScopeFilter( scope, node ) )
+                .orElseGet( () -> toAndFilter( node ) );
     }
 
     @Override
     public QueryElement visit( final OrNode node, final Void unused ) {
-        final var elements = node.getChildren()
-                .stream()
-                .map( n -> n.accept( this ) )
-                .toList();
-        return Filters.or( elements );
+        return scopeOf( node ).map( scope -> toScopeFilter( scope, node ) )
+                .orElseGet( () -> Filters.or( node.getChildren()
+                        .stream()
+                        .map( n -> n.accept( this ) )
+                        .toList() ) );
     }
 
     @Override
     public QueryElement visit( final ComparisonNode node, final Void unused ) {
-        final var filterType = OPERATOR_MAP.get( node.getOperator() );
-        if ( filterType == null ) {
-            throw new UnsupportedOperationException( "Operator not supported: " + node.getOperator()
-                    .getSymbol() );
+        final var scope = scopeOf( node );
+        if ( scope.isPresent() ) {
+            return toScopeFilter( scope.get(), node );
         }
-        final var attribute = resolver.resolve( node.getSelector() );
-
-        if ( attribute.type() == String.class && WILDCARD_OPERATOR_MAP.containsKey( node.getOperator() ) ) {
-            return wildcardAwareFilter( node, attribute, filterType );
-        }
-
-        final var arguments = node.getArguments()
-                .stream()
-                .map( argument -> valueConverter.convert( attribute, argument ) )
-                .toList();
-        final var values = convertValues( arguments, attribute.type() );
-        return Filter.create( b -> b.attribute( attribute )
-                .type( filterType )
-                .values( values ) );
+        final var handler = selectorHandlers.get( node.getSelector() );
+        return handler != null ? toHandlerFilter( handler, node ) : toAttributeFilter( node );
     }
 
     /**
-     * Creates the filter for an {@code ==} / {@code !=} comparison on a string attribute: if any argument contains an
-     * unescaped {@code *}, a {@code LIKE} / {@code NOT LIKE} filter is created, otherwise the plain comparison is kept
-     * and only the {@code \*} escape sequences are resolved.
+     * The filter of the handler. An {@link IllegalArgumentException} of the handler becomes a
+     * {@link RsqlInvalidValueException}.
      */
-    private QueryElement wildcardAwareFilter( final ComparisonNode node, final Attribute attribute,
-            final FilterType filterType ) {
-        final var arguments = node.getArguments();
-        if ( arguments.stream()
-                .anyMatch( RsqlFilterVisitor::containsWildcard ) ) {
-            final var patterns = arguments.stream()
-                    .map( RsqlFilterVisitor::toLikePattern )
-                    .toList();
-            return Filter.create( b -> b.attribute( attribute )
-                    .type( WILDCARD_OPERATOR_MAP.get( node.getOperator() ) )
-                    .values( patterns ) );
+    private static QueryElement toHandlerFilter( final RsqlSelectorHandler handler, final ComparisonNode node ) {
+        final var comparison = new RsqlComparison( node.getSelector(), node.getOperator(), node.getArguments() );
+        try {
+            return handler.toFilter( comparison );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlInvalidValueException( comparison.selector(), String.join( ",", comparison.arguments() ),
+                    e.getMessage(), e );
         }
-        final var values = arguments.stream()
-                .map( RsqlFilterVisitor::unescapeWildcard )
-                .map( argument -> valueConverter.convert( attribute, argument ) )
-                .toList();
-        return Filter.create( b -> b.attribute( attribute )
-                .type( filterType )
-                .values( values ) );
     }
 
     /**
-     * Checks whether the argument contains at least one unescaped {@code *}.
+     * Combines the operands of the AND which only contain comparisons of one scope into one filter of the scope. With
+     * {@link RsqlScopeGrouping#PER_AND_GROUP}, an AND group of the scope gets its own filter of the scope.
      */
-    @SuppressWarnings( "java:S127" ) // increment in loop unavoidable
-    private static boolean containsWildcard( final String argument ) {
-        for ( int i = 0; i < argument.length(); i++ ) {
-            final var c = argument.charAt( i );
-            if ( c == ESCAPE && i + 1 < argument.length() && argument.charAt( i + 1 ) == WILDCARD ) {
-                i++; // skip the escaped wildcard
-            } else if ( c == WILDCARD ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Replaces the escape sequence {@code \*} by a literal {@code *}. All other backslashes are left untouched.
-     *
-     * @param argument the RSQL argument
-     * @return the argument without wildcard escapes
-     */
-    private static String unescapeWildcard( final String argument ) {
-        return argument.contains( ESCAPED_WILDCARD ) ? argument.replace( ESCAPED_WILDCARD, String.valueOf( WILDCARD ) )
-                                                     : argument;
-    }
-
-    /**
-     * Translates an RSQL argument into an SQL {@code LIKE} pattern: an unescaped {@code *} becomes {@code %}, a
-     * {@code \*} becomes a literal {@code *}. The SQL special characters {@code %}, {@code _} and {@code \} are
-     * escaped with {@code \} (the escape character used by {@code CriteriaQueryBuilder#isLike}), so they match
-     * literally.
-     *
-     * @param argument the RSQL argument
-     * @return the LIKE pattern
-     */
-    @SuppressWarnings( "java:S127" ) // increment in loop unavoidable
-    private static String toLikePattern( final String argument ) {
-        final var pattern = new StringBuilder( argument.length() );
-        for ( int i = 0; i < argument.length(); i++ ) {
-            final var c = argument.charAt( i );
-            if ( c == ESCAPE && i + 1 < argument.length() && argument.charAt( i + 1 ) == WILDCARD ) {
-                pattern.append( argument.charAt( ++i ) );
-            } else if ( c == WILDCARD ) {
-                pattern.append( SQL_WILDCARD );
-            } else if ( c == SQL_WILDCARD || c == SQL_SINGLE_CHAR_WILDCARD || c == ESCAPE ) {
-                pattern.append( ESCAPE ).append( c );
+    private QueryElement toAndFilter( final AndNode node ) {
+        final var elements = new ArrayList<QueryElement>();
+        final var scoped = new LinkedHashMap<RsqlScope, List<Node>>();
+        for ( final var child : node.getChildren() ) {
+            final var scope = scopeOf( child );
+            if ( scope.isEmpty() ) {
+                elements.add( child.accept( this ) );
+            } else if ( isSeparateGroup( scope.get(), child ) ) {
+                elements.add( toScopeFilter( scope.get(), child ) );
             } else {
-                pattern.append( c );
+                scoped.computeIfAbsent( scope.get(), s -> new ArrayList<>() )
+                        .add( child );
             }
         }
-        return pattern.toString();
+        scoped.forEach( ( scope, nodes ) -> elements.add(
+                toScopeFilter( scope, nodes.size() == 1 ? nodes.getFirst() : new AndNode( nodes ) ) ) );
+        return Filters.and( elements );
     }
 
-    private static List<? extends Comparable<?>> convertValues( final List<String> arguments,
-            final Class<? extends Comparable<?>> targetType ) {
-        if ( targetType == String.class ) {
-            return arguments;
+    private static boolean hasSeparateGroup( final RsqlScope scope, final AndNode node ) {
+        return node.getChildren()
+                .stream()
+                .anyMatch( child -> isSeparateGroup( scope, child ) );
+    }
+
+    /**
+     * An operand of an AND (of the scope) which is an AND itself, i.e. a group in parentheses.
+     */
+    private static boolean isSeparateGroup( final RsqlScope scope, final Node child ) {
+        return scope.separatesAndGroups() && child instanceof AndNode;
+    }
+
+    /**
+     * Find the scope which contains all comparisons of the node.
+     */
+    private Optional<RsqlScope> scopeOf( final Node node ) {
+        final var selectors = selectors( node ).toList();
+        return scopes.stream()
+                .filter( scope -> selectors.stream()
+                        .allMatch( scope::contains ) )
+                .findFirst();
+    }
+
+    /**
+     * The selectors of all comparisons of the node.
+     */
+    static Stream<String> selectors( final Node node ) {
+        return node instanceof final LogicalNode logical ? logical.getChildren()
+                .stream()
+                .flatMap( RsqlFilterVisitor::selectors )
+                                                         : Stream.of( ((ComparisonNode) node).getSelector() );
+    }
+
+    private QueryElement toScopeFilter( final RsqlScope scope, final Node node ) {
+        final QueryElement filter;
+        try {
+            filter = scope.factory()
+                    .toFilter( stripPrefix( scope, node ) );
+        } catch ( final RsqlUnsupportedSelectorException e ) {
+            throw e.withPrefix( scope.prefix(), supportedSelectors.get() );
+        } catch ( final RsqlInvalidValueException e ) {
+            throw e.withPrefix( scope.prefix() );
+        } catch ( final RsqlUnsupportedOperatorException e ) {
+            throw e.withPrefix( scope.prefix() );
         }
-        return arguments.stream()
-                .map( v -> (Comparable<?>) CONVERSION_SERVICE.convert( v, (Class<?>) targetType ) )
-                .toList();
+        return scope.wrapper()
+                .apply( filter );
     }
 
-    private static DefaultConversionService createConversionService() {
-        final var service = new DefaultConversionService();
-        service.addConverter( String.class, Instant.class, Instant::parse );
-        return service;
+    private static Node stripPrefix( final RsqlScope scope, final Node node ) {
+        if ( node instanceof final AndNode and ) {
+            return new AndNode( and.getChildren()
+                    .stream()
+                    .map( n -> stripPrefix( scope, n ) )
+                    .toList() );
+        }
+        if ( node instanceof final OrNode or ) {
+            return new OrNode( or.getChildren()
+                    .stream()
+                    .map( n -> stripPrefix( scope, n ) )
+                    .toList() );
+        }
+        final var comparison = (ComparisonNode) node;
+        return new ComparisonNode( comparison.getOperator(), scope.strip( comparison.getSelector() ),
+                comparison.getArguments() );
+    }
+
+    private QueryElement toAttributeFilter( final ComparisonNode node ) {
+        final var selector = node.getSelector();
+        final var comparison = new RsqlComparison( selector, node.getOperator(), node.getArguments() );
+        RsqlComparisonFilters.requireSupported( comparison );
+        final var target = target( selector );
+        if ( target.paths()
+                .size() > 1 ) {
+            return toAnyOfFilter( comparison, target );
+        }
+        final var collectionFilter = toCollectionFilter( comparison, target );
+        if ( collectionFilter.isPresent() ) {
+            return collectionFilter.get();
+        }
+        return RsqlComparisonFilters.toFilter( comparison, resolve( selector, target.path(), target.ignoreCase() ),
+                valueConverter );
+    }
+
+    /**
+     * The target of the selector: the allowed selector, if the selectors are restricted, otherwise the attribute path
+     * with the name of the selector.
+     */
+    private RsqlSelectors.Target target( final String selector ) {
+        if ( selectors == null ) {
+            return new RsqlSelectors.Target( selector, false );
+        }
+        return selectors.target( selector )
+                .orElseThrow( () -> new RsqlUnsupportedSelectorException( selector, supportedSelectors.get() ) );
+    }
+
+    /**
+     * The filter of a path through a collection, see {@link RsqlCollectionPaths}.
+     */
+    private Optional<QueryElement> toCollectionFilter( final RsqlComparison comparison,
+            final RsqlSelectors.Target target ) {
+        if ( collectionPaths == null ) {
+            return Optional.empty();
+        }
+        try {
+            return collectionPaths.toFilter( comparison, target.path(), target.ignoreCase(), valueConverter );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlUnsupportedSelectorException( comparison.selector(), supportedSelectors.get(), e );
+        }
+    }
+
+    /**
+     * The filter of a selector with several paths (see {@link RsqlSelectors#anyOf(String, String...)}): any path
+     * matches; negated: no path matches, and at least one path is not {@code null}. The matches of the paths are
+     * guarded by a not-{@code null} condition, so they are never {@code null} in SQL and can be negated.
+     */
+    private QueryElement toAnyOfFilter( final RsqlComparison comparison, final RsqlSelectors.Target target ) {
+        final var positive = comparison.isNegated() ? comparison.negate() : comparison;
+        final var notNull = new ArrayList<QueryElement>();
+        final var matches = new ArrayList<QueryElement>();
+        for ( final var path : target.paths() ) {
+            final var attribute = resolve( comparison.selector(), path, target.ignoreCase() );
+            final var isNotNull = FilterRule.of( qb -> qb.cb()
+                    .not( qb.isNull( attribute ) ) );
+            notNull.add( isNotNull );
+            matches.add( Filters.and( isNotNull, positive.toFilter( attribute, valueConverter ) ) );
+        }
+        final var anyMatch = Filters.or( matches );
+        if ( !comparison.isNegated() ) {
+            return anyMatch;
+        }
+        return Filters.and( Filters.or( notNull ), FilterRule.of( qb -> qb.cb()
+                .not( anyMatch.toPredicate( qb ) ) ) );
+    }
+
+    /**
+     * Resolve the attribute path of the selector. An {@link IllegalArgumentException} of the resolver (e.g. of the JPA
+     * metamodel) becomes a {@link RsqlUnsupportedSelectorException}.
+     */
+    private Attribute resolve( final String selector, final String path, final boolean ignoreCase ) {
+        final Attribute attribute;
+        try {
+            attribute = resolver.resolve( path );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlUnsupportedSelectorException( selector, supportedSelectors.get(), e );
+        }
+        return ignoreCase ? attribute.withIgnoreCase() : attribute;
     }
 }

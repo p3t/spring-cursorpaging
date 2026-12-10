@@ -1,6 +1,7 @@
 package io.vigier.cursorpaging.example.webapp.config;
 
 import io.vigier.cursorpaging.example.webapp.model.DataRecord;
+import io.vigier.cursorpaging.jpa.rsql.filter.RsqlFilterFactory;
 import io.vigier.cursorpaging.jpa.serializer.Encrypter;
 import io.vigier.cursorpaging.jpa.serializer.RequestSerializer;
 import io.vigier.cursorpaging.jpa.serializer.RequestSerializerFactory;
@@ -30,8 +31,12 @@ public class RequestSerializerConfig {
     }
 
     @Bean
-    public RequestSerializer<DataRecord> dataRecordRequestSerializer(
-            final RequestSerializerFactory serializerFactory ) {
-        return serializerFactory.forEntity( DataRecord.class );
+    public RequestSerializer<DataRecord> dataRecordRequestSerializer( final RequestSerializerFactory serializerFactory,
+            final RsqlFilterFactory<DataRecord> rsqlFilterFactory ) {
+        // restore the RSQL filter rules of a cursor by parsing the RSQL expression again
+        return serializerFactory.configure( DataRecord.class,
+                        b -> b.filterRuleFactory( rsqlFilterFactory.filterRuleName(),
+                                rsqlFilterFactory::fromFilterRuleParameters ) )
+                .forEntity( DataRecord.class );
     }
 }

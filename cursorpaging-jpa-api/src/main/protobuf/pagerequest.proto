@@ -25,6 +25,8 @@ enum FilterType {
   ALWAYS = 6; // Filter evaluates always to true/false
   NE = 7; // Not equal / not in
   NOT_LIKE = 8; // Negated LIKE
+  LIKE_ESCAPED = 9; // LIKE with backslash as escape character
+  NOT_LIKE_ESCAPED = 10; // Negated LIKE_ESCAPED
 }
 
 message Position {

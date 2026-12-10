@@ -173,7 +173,8 @@ public class DataRecordController {
 
         log.debug( "RSQL query = {}, sort = {}, pageSize = {}", rsqlQuery, sort, pageSize );
 
-        final var filter = rsqlFilterFactory.toFilter( rsqlQuery );
+        // a filter rule keeps the RSQL expression, so it can be restored from the cursor
+        final var filter = rsqlFilterFactory.toFilterRule( rsqlQuery );
 
         final PageRequest<DataRecord> request = cursor.map( serializer::toPageRequest )
                 .orElseGet( () -> PageRequest.<DataRecord>builder()
