@@ -1,5 +1,6 @@
 package io.vigier.cursorpaging.jpa.rsql.filter;
 
+import cz.jirutka.rsql.parser.ast.ComparisonOperator;
 import cz.jirutka.rsql.parser.ast.RSQLOperators;
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.Filter;
@@ -17,6 +18,7 @@ import io.vigier.cursorpaging.jpa.rsql.filter.model.TestMetaModel;
 import java.time.Instant;
 import jakarta.persistence.criteria.Predicate;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -333,7 +335,10 @@ class RsqlFilterFactoryTest {
         final var exists = (ExistsFilter<?>) scoped.toFilter( "item.sku==x" );
 
         assertThat( values( (Filter) exists.elementFilter() ) ).containsExactly( "X" );
-        assertThatThrownBy( () -> scoped.toFilter( "item.qty==1" ) ).isInstanceOf( IllegalArgumentException.class )
+        assertThatThrownBy( () -> scoped.toFilter( "item.qty==1" ) ).isInstanceOf(
+                        RsqlUnsupportedSelectorException.class )
+                .hasMessage( "Unsupported selector 'item.qty'" )
+                .cause()
                 .hasMessage( "Unsupported selector: item.qty" );
     }
 
@@ -378,6 +383,148 @@ class RsqlFilterFactoryTest {
                 .negate() ).isEqualTo( comparison );
         assertThatThrownBy( () -> new RsqlComparison( "a", RSQLOperators.GREATER_THAN, List.of( "1" ) ).negate() )
                 .isInstanceOf( UnsupportedOperationException.class );
+    }
+
+    // -- errors --
+
+    @Test
+    void shouldReportSyntaxErrorInOneLine() {
+        assertThatThrownBy( () -> factory.toFilter( "name==" ) ).isInstanceOf( RsqlSyntaxException.class )
+                .isInstanceOf( RsqlException.class )
+                .hasMessageStartingWith( "Invalid RSQL expression 'name==': " )
+                .satisfies( e -> assertThat( e.getMessage() ).doesNotContain( "\n" ) );
+    }
+
+    @Test
+    void shouldReportUnsupportedOperatorOfComparison() {
+        final var comparison = new RsqlComparison( "name", new ComparisonOperator( "=x=" ), List.of( "a" ) );
+
+        assertThatThrownBy( () -> comparison.toFilter( Attribute.of( "name", String.class ) ) ).isInstanceOf(
+                        RsqlUnsupportedOperatorException.class )
+                .hasMessage( "Operator =x= is not supported for selector 'name'" );
+    }
+
+    @Test
+    void shouldReportInvalidValueOfValueConverter() {
+        final var converting = factory.withValueConverter( ( attribute, value ) -> {
+            throw new IllegalStateException( "internal" );
+        } );
+
+        assertThatThrownBy( () -> converting.toFilter( "name==x" ) ).isInstanceOf( RsqlInvalidValueException.class )
+                .hasMessage( "Invalid value 'x' for selector 'name'" );
+    }
+
+    // -- allowed selectors --
+
+    private RsqlFilterFactory<TestEntity> restricted() {
+        return factory.withSelectors( s -> s.attribute( "name" )
+                        .attributeIgnoreCase( "title", "name" )
+                        .attribute( "created", "auditInfo.createdAt" )
+                        .prefix( "labels." )
+                        .handler( "older", c -> Filters.attribute( Attribute.of( "age", Integer.class ) )
+                                .greaterThan( Integer.parseInt( c.arguments()
+                                        .getFirst() ) ) ) )
+                .withCollectionScope( "item.", "items", f -> f.withSelectors( s -> s.attribute( "sku" ) ),
+                        RsqlScopeGrouping.SHARED );
+    }
+
+    @Test
+    void shouldResolveAllowedSelectors() {
+        final AndFilter result = (AndFilter) restricted().toFilter(
+                "name==a;title==b;created=gt=2024-01-01T00:00:00Z;labels.color==red;older==3;item.sku==X" );
+
+        final var title = (Filter) result.filters()
+                .get( 1 );
+        assertThat( title.attribute()
+                .name() ).isEqualTo( "name" );
+        assertThat( title.attribute()
+                .ignoreCase() ).isTrue();
+        assertThat( ((Filter) result.filters()
+                .get( 2 )).attribute()
+                .name() ).isEqualTo( "auditInfo.createdAt" );
+        assertThat( ((Filter) result.filters()
+                .get( 3 )).attribute()
+                .name() ).isEqualTo( "labels.color" );
+        assertThat( result.filters()
+                .get( 5 ) ).isInstanceOf( ExistsFilter.class );
+    }
+
+    @Test
+    void shouldRejectSelectorWhichIsNotAllowed() {
+        assertThatThrownBy( () -> restricted().toFilter( "age==1" ) ).isInstanceOf(
+                        RsqlUnsupportedSelectorException.class )
+                .hasMessage( "Unsupported selector 'age'. Supported selectors: created, item.sku, labels.<key>, name, "
+                        + "older, title" )
+                .satisfies( e -> assertThat( ((RsqlUnsupportedSelectorException) e).selector() ).isEqualTo( "age" ) );
+        assertThatThrownBy( () -> restricted().toFilter( "labels.==1" ) ).isInstanceOf(
+                RsqlUnsupportedSelectorException.class );
+    }
+
+    @Test
+    void shouldRejectSelectorOfScopeWhichIsNotAllowed() {
+        assertThatThrownBy( () -> restricted().toFilter( "name==a;item.qty==1" ) ).isInstanceOf(
+                        RsqlUnsupportedSelectorException.class )
+                .hasMessage( "Unsupported selector 'item.qty'. Supported selectors: created, item.sku, labels.<key>, "
+                        + "name, older, title" );
+    }
+
+    @Test
+    void shouldListScopeWithoutRestrictionAsPrefix() {
+        final var restrictedRoot = factory.withSelectors( s -> s.attribute( "name" ) )
+                .withCollectionScope( "item.", "items" );
+
+        assertThatThrownBy( () -> restrictedRoot.toFilter( "age==1" ) ).hasMessage(
+                "Unsupported selector 'age'. Supported selectors: item.*, name" );
+    }
+
+    // -- limits --
+
+    @Test
+    void shouldLimitNumberOfComparisons() {
+        final var limited = factory.withMaxComparisons( 2 );
+
+        assertThatCode( () -> limited.toFilter( "name==a;age==1" ) ).doesNotThrowAnyException();
+        assertThatThrownBy( () -> limited.toFilter( "name==a;(age==1,age==2)" ) ).isInstanceOf(
+                        RsqlLimitExceededException.class )
+                .hasMessage( "The expression has 3 comparisons, the maximum is 2" );
+    }
+
+    @Test
+    void shouldLimitNumberOfComparisonsOfScopeOverAllGroups() {
+        final var limited = factory.withCollectionScope( "item.", "items", f -> f.withMaxComparisons( 2 ),
+                RsqlScopeGrouping.PER_AND_GROUP );
+
+        assertThatCode( () -> limited.toFilter( "name==a;age==1;(item.sku==A);(item.qty==1)" ) )
+                .doesNotThrowAnyException();
+        assertThatThrownBy( () -> limited.toFilter( "(item.sku==A;item.qty==1);(item.sku==B)" ) ).isInstanceOf(
+                        RsqlLimitExceededException.class )
+                .hasMessage( "The expression has 3 comparisons of 'item.', the maximum is 2" )
+                .satisfies( e -> assertThat( ((RsqlLimitExceededException) e).scope() ).isEqualTo( "item." ) );
+    }
+
+    // -- filter rules --
+
+    @Test
+    void shouldCreateFilterRuleWithQueryParameter() {
+        final var rule = factory.toFilterRule( " name==a;age=gt=1 " );
+
+        assertThat( rule.name() ).isEqualTo( RsqlFilterFactory.DEFAULT_FILTER_RULE_NAME );
+        assertThat( rule.isEmpty() ).isFalse();
+        assertThat( rule.parameters() ).isEqualTo( Map.of( "q", List.of( "name==a;age=gt=1" ) ) );
+        assertThat( factory.fromFilterRuleParameters( rule.parameters() ) ).isEqualTo( rule );
+    }
+
+    @Test
+    void shouldCreateEmptyFilterRuleForBlankQuery() {
+        final var named = factory.withFilterRuleName( "ITEM_QUERY" );
+
+        assertThat( named.toFilterRule( "  " )
+                .isEmpty() ).isTrue();
+        assertThat( named.toFilterRule( null )
+                .name() ).isEqualTo( "ITEM_QUERY" );
+        assertThat( named.fromFilterRuleParameters( Map.of() )
+                .isEmpty() ).isTrue();
+        assertThatThrownBy( () -> named.toFilterRule( "name=" ) ).isInstanceOf( RsqlSyntaxException.class );
     }
 
     private static List<String> names( final QueryElement element ) {
@@ -525,7 +672,9 @@ class RsqlFilterFactoryTest {
 
     @Test
     void shouldNotTreatWildcardsOnNonStringAttributesAsPattern() {
-        assertThatThrownBy( () -> factory.toFilter( "age==4*2" ) ).isInstanceOf( ConversionFailedException.class );
+        assertThatThrownBy( () -> factory.toFilter( "age==4*2" ) ).isInstanceOf( RsqlInvalidValueException.class )
+                .hasMessage( "Invalid value '4*2' for selector 'age'" )
+                .hasCauseInstanceOf( ConversionFailedException.class );
     }
 
     @Test

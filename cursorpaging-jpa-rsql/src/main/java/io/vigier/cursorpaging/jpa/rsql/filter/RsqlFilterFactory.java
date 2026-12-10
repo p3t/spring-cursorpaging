@@ -16,9 +16,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import lombok.AccessLevel;
-import lombok.RequiredArgsConstructor;
+import lombok.Builder;
 
 /**
  * Factory for creating a filter from an RSQL/FIQL expression.
@@ -42,8 +43,13 @@ import lombok.RequiredArgsConstructor;
  *
  * @see <a href="https://github.com/jirutka/rsql-parser">rsql-parser</a>
  */
-@RequiredArgsConstructor( access = AccessLevel.PRIVATE )
+@Builder( toBuilder = true, access = AccessLevel.PRIVATE )
 public final class RsqlFilterFactory<T> {
+
+    /**
+     * The default name of the filter rules (see {@link #toFilterRule(String)}).
+     */
+    public static final String DEFAULT_FILTER_RULE_NAME = "RSQL";
 
     private static final RSQLParser PARSER = new RSQLParser();
 
@@ -53,14 +59,30 @@ public final class RsqlFilterFactory<T> {
     private final RsqlValueConverter valueConverter;
     private final Map<String, RsqlSelectorHandler> selectorHandlers;
     private final List<RsqlScope> scopes;
+    /**
+     * The allowed selectors, or {@code null} if all attribute paths are allowed.
+     */
+    private final RsqlSelectors selectors;
+    /**
+     * The maximum number of comparisons, {@code 0} for no limit.
+     */
+    private final int maxComparisons;
+    private final String filterRuleName;
 
     public static <T> RsqlFilterFactory<T> of( final EntityManager entityManager, final ManagedType<T> rootType ) {
         return of( entityManager.getMetamodel(), rootType );
     }
 
     private static <T> RsqlFilterFactory<T> of( final Metamodel metamodel, final ManagedType<T> rootType ) {
-        return new RsqlFilterFactory<>( metamodel, rootType, new JpaMetamodelAttributeResolver( metamodel, rootType ),
-                RsqlValueConverter.IDENTITY, Map.of(), List.of() );
+        return RsqlFilterFactory.<T>builder()
+                .metamodel( metamodel )
+                .rootType( rootType )
+                .attributeResolver( new JpaMetamodelAttributeResolver( metamodel, rootType ) )
+                .valueConverter( RsqlValueConverter.IDENTITY )
+                .selectorHandlers( Map.of() )
+                .scopes( List.of() )
+                .filterRuleName( DEFAULT_FILTER_RULE_NAME )
+                .build();
     }
 
     public static <T> RsqlFilterFactory<T> of( final EntityManager entityManager, final Class<T> entityType ) {
@@ -74,8 +96,8 @@ public final class RsqlFilterFactory<T> {
      * @return a new factory
      */
     public RsqlFilterFactory<T> withValueConverter( final RsqlValueConverter valueConverter ) {
-        return new RsqlFilterFactory<>( metamodel, rootType, attributeResolver, valueConverter, selectorHandlers,
-                scopes );
+        return toBuilder().valueConverter( valueConverter )
+                .build();
     }
 
     /**
@@ -87,8 +109,8 @@ public final class RsqlFilterFactory<T> {
      * @return a new factory
      */
     public RsqlFilterFactory<T> withAttributeResolver( final UnaryOperator<AttributeResolver> customizer ) {
-        return new RsqlFilterFactory<>( metamodel, rootType, customizer.apply( attributeResolver ), valueConverter,
-                selectorHandlers, scopes );
+        return toBuilder().attributeResolver( customizer.apply( attributeResolver ) )
+                .build();
     }
 
     /**
@@ -102,8 +124,8 @@ public final class RsqlFilterFactory<T> {
     public RsqlFilterFactory<T> withSelector( final String selector, final RsqlSelectorHandler handler ) {
         final var handlers = new HashMap<>( selectorHandlers );
         handlers.put( selector, handler );
-        return new RsqlFilterFactory<>( metamodel, rootType, attributeResolver, valueConverter,
-                Map.copyOf( handlers ), scopes );
+        return toBuilder().selectorHandlers( Map.copyOf( handlers ) )
+                .build();
     }
 
     /**
@@ -149,8 +171,8 @@ public final class RsqlFilterFactory<T> {
             final UnaryOperator<QueryElement> wrapper, final RsqlScopeGrouping grouping ) {
         final var newScopes = new ArrayList<>( scopes );
         newScopes.add( new RsqlScope( prefix, scopeFactory, wrapper, grouping ) );
-        return new RsqlFilterFactory<>( metamodel, rootType, attributeResolver, valueConverter, selectorHandlers,
-                List.copyOf( newScopes ) );
+        return toBuilder().scopes( List.copyOf( newScopes ) )
+                .build();
     }
 
     /**
@@ -207,17 +229,172 @@ public final class RsqlFilterFactory<T> {
                 .getJavaType() );
     }
 
-    public QueryElement toFilter( final String rsql ) {
-        final Node node;
-        try {
-            node = PARSER.parse( rsql );
-        } catch ( final RSQLParserException e ) {
-            throw new RsqlSyntaxException( "Invalid RSQL expression: " + rsql, e );
+    /**
+     * Create a copy of this factory which only allows the given selectors: the attribute paths and aliases of the
+     * {@link RsqlSelectors}, the selectors with a handler and the selectors of the scopes. Another selector causes a
+     * {@link RsqlUnsupportedSelectorException} which lists the supported selectors. Calling it again extends the
+     * allowed selectors.
+     *
+     * @param customizer adds the allowed selectors, e.g. {@code s -> s.attribute( "name" ).prefix( "labels." )}
+     * @return a new factory
+     */
+    public RsqlFilterFactory<T> withSelectors( final UnaryOperator<RsqlSelectors> customizer ) {
+        final var newSelectors = customizer.apply( selectors != null ? selectors : RsqlSelectors.empty() );
+        final var handlers = new HashMap<>( selectorHandlers );
+        handlers.putAll( newSelectors.handlers() );
+        return toBuilder().selectors( newSelectors )
+                .selectorHandlers( Map.copyOf( handlers ) )
+                .build();
+    }
+
+    /**
+     * Create a copy of this factory which allows at most the given number of comparisons in an expression, e.g. to
+     * protect a public API against expensive queries. Otherwise, {@link #toFilter(String)} throws a
+     * {@link RsqlLimitExceededException}.
+     * <p>
+     * The limit of the factory of a scope applies to the comparisons of the scope (with all its groups), e.g. to limit
+     * the conditions on the elements of a collection.
+     *
+     * @param maxComparisons the maximum number of comparisons, {@code 0} for no limit
+     * @return a new factory
+     */
+    public RsqlFilterFactory<T> withMaxComparisons( final int maxComparisons ) {
+        if ( maxComparisons < 0 ) {
+            throw new IllegalArgumentException( "maxComparisons must not be negative: " + maxComparisons );
         }
+        return toBuilder().maxComparisons( maxComparisons )
+                .build();
+    }
+
+    /**
+     * Create a copy of this factory which creates filter rules with the given name (see
+     * {@link #toFilterRule(String)}), e.g. if a serializer restores the rules of several factories.
+     *
+     * @param name the name of the filter rules, default {@value #DEFAULT_FILTER_RULE_NAME}
+     * @return a new factory
+     */
+    public RsqlFilterFactory<T> withFilterRuleName( final String name ) {
+        return toBuilder().filterRuleName( name )
+                .build();
+    }
+
+    /**
+     * Create the filter of the RSQL expression.
+     *
+     * @param rsql the RSQL expression
+     * @return the filter
+     * @throws RsqlException if the expression is invalid, e.g. {@link RsqlSyntaxException},
+     *                       {@link RsqlUnsupportedSelectorException}, {@link RsqlUnsupportedOperatorException},
+     *                       {@link RsqlInvalidValueException} or {@link RsqlLimitExceededException}
+     */
+    public QueryElement toFilter( final String rsql ) {
+        final var node = parse( rsql );
+        checkLimits( node );
         return toFilter( node );
     }
 
+    /**
+     * Create a filter rule for the RSQL expression, which keeps the expression as parameter (see
+     * {@link RsqlFilterRule}). If the page request is serialized into a cursor, the rule is restored with
+     * {@link #fromFilterRuleParameters(Map)}, e.g.:
+     * <pre>{@code
+     * RequestSerializer.create( b -> b.filterRuleFactory( factory.filterRuleName(), factory::fromFilterRuleParameters ) );
+     * }</pre>
+     * A blank expression creates an empty rule.
+     *
+     * @param rsql the RSQL expression, may be {@code null} or blank
+     * @return the filter rule
+     * @throws RsqlException if the expression is invalid
+     */
+    public RsqlFilterRule toFilterRule( final String rsql ) {
+        final var query = rsql == null ? "" : rsql.strip();
+        return new RsqlFilterRule( filterRuleName, query, query.isEmpty() ? null : toFilter( query ) );
+    }
+
+    /**
+     * Restore a filter rule from its parameters (see {@link #toFilterRule(String)}).
+     *
+     * @param parameters the parameters of the rule
+     * @return the filter rule
+     * @throws RsqlException if the expression is invalid
+     */
+    public RsqlFilterRule fromFilterRuleParameters( final Map<String, List<String>> parameters ) {
+        final var values = parameters.getOrDefault( RsqlFilterRule.QUERY_PARAMETER, List.of() );
+        return toFilterRule( values.isEmpty() ? "" : values.getFirst() );
+    }
+
+    /**
+     * @return the name of the filter rules of this factory
+     */
+    public String filterRuleName() {
+        return filterRuleName;
+    }
+
+    private static Node parse( final String rsql ) {
+        try {
+            return PARSER.parse( rsql );
+        } catch ( final RSQLParserException e ) {
+            throw new RsqlSyntaxException( "Invalid RSQL expression '%s': %s".formatted( rsql, syntaxError( e ) ),
+                    e );
+        }
+    }
+
+    /**
+     * The first line of the message of the innermost cause, e.g. {@code Encountered "<EOF>" at line 1, column 6.}
+     */
+    private static String syntaxError( final RSQLParserException e ) {
+        Throwable cause = e;
+        while ( cause.getCause() != null && cause.getCause() != cause ) {
+            cause = cause.getCause();
+        }
+        final var message = cause.getMessage();
+        return message == null ? "syntax error" : message.lines()
+                .findFirst()
+                .orElse( message )
+                .strip();
+    }
+
+    private void checkLimits( final Node node ) {
+        final var selectors = RsqlFilterVisitor.selectors( node )
+                .toList();
+        if ( maxComparisons > 0 && selectors.size() > maxComparisons ) {
+            throw new RsqlLimitExceededException( maxComparisons, selectors.size(), "" );
+        }
+        for ( final var scope : scopes ) {
+            final var limit = scope.factory().maxComparisons;
+            final var count = (int) selectors.stream()
+                    .filter( scope::contains )
+                    .count();
+            if ( limit > 0 && count > limit ) {
+                throw new RsqlLimitExceededException( limit, count, scope.prefix() );
+            }
+        }
+    }
+
     QueryElement toFilter( final Node node ) {
-        return node.accept( new RsqlFilterVisitor( attributeResolver, valueConverter, selectorHandlers, scopes ) );
+        return node.accept( new RsqlFilterVisitor( attributeResolver, valueConverter, selectorHandlers, scopes,
+                selectors, this::supportedSelectors ) );
+    }
+
+    /**
+     * The supported selectors, if this factory restricts the selectors (see {@link #withSelectors(UnaryOperator)}),
+     * otherwise an empty list.
+     */
+    List<String> supportedSelectors() {
+        if ( selectors == null ) {
+            return List.of();
+        }
+        final var supported = new TreeSet<>( selectors.names() );
+        supported.addAll( selectorHandlers.keySet() );
+        for ( final var scope : scopes ) {
+            final var scopeSelectors = scope.factory()
+                    .supportedSelectors();
+            if ( scopeSelectors.isEmpty() ) {
+                supported.add( scope.prefix() + "*" );
+            } else {
+                scopeSelectors.forEach( s -> supported.add( scope.prefix() + s ) );
+            }
+        }
+        return List.copyOf( supported );
     }
 }

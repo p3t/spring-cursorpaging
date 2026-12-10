@@ -157,22 +157,76 @@ public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityMa
 ### Restricting and Mapping Selectors
 
 By default, every attribute path of the root entity can be used as selector, including paths to related entities.
-For a public API, restrict the selectors (or map aliases) with a customized attribute resolver:
+For a public API, allow only some selectors (and map aliases to attribute paths) with `withSelectors`:
 
 ```java
-private static final Set<String> SELECTORS = Set.of( "name", "status" );
-
 @Bean
 public RsqlFilterFactory<DataRecord> dataRecordRsqlFilterFactory( final EntityManager entityManager ) {
     return RsqlFilterFactory.of( entityManager, DataRecord.class )
-            .withAttributeResolver( jpaResolver -> selector -> {
-                if ( !SELECTORS.contains( selector ) && !selector.startsWith( "labels." ) ) {
-                    throw new IllegalArgumentException( "Unsupported selector: " + selector );
-                }
-                return jpaResolver.resolve( selector );
-            } );
+            .withSelectors( s -> s
+                    .attribute( "name" )                               // name -> name
+                    .attribute( "created", "auditInfo.createdAt" )     // alias
+                    .attributeIgnoreCase( "owner", "auditInfo.createdBy" )
+                    .prefix( "labels." ) );                            // labels.<key>
 }
 ```
+
+A selector which is not allowed causes a `RsqlUnsupportedSelectorException` with the list of the supported selectors,
+e.g. `Unsupported selector 'age'. Supported selectors: created, labels.<key>, name, owner`. The selectors of handlers
+(`withSelector`, or `handler( … )` of `withSelectors`) and of scopes are always allowed; the selectors of a scope are
+listed with its prefix (or as `item.*` if the factory of the scope does not restrict its selectors).
+
+For other mappings, `withAttributeResolver` customizes the resolver of the selectors.
+
+### Limiting the Number of Comparisons
+
+`withMaxComparisons( n )` rejects expressions with more than `n` comparisons with a `RsqlLimitExceededException`. The
+limit of the factory of a scope applies to all comparisons of the scope, e.g. to limit the joins of an `EXISTS`
+subquery:
+
+```java
+return RsqlFilterFactory.of( entityManager, Order.class )
+        .withMaxComparisons( 50 )
+        .withCollectionScope( "item.", "items", itemFactory -> itemFactory.withMaxComparisons( 10 ),
+                RsqlScopeGrouping.SHARED );
+```
+
+### Errors
+
+All exceptions for an invalid expression extend `RsqlException` (an `IllegalArgumentException`), so they can be mapped
+to one `400 Bad Request` response. The messages are meant for the client and do not contain internal details (these
+are available as cause):
+
+| Exception                          | Example message                                                     |
+|------------------------------------|---------------------------------------------------------------------|
+| `RsqlSyntaxException`              | `Invalid RSQL expression 'name==': Encountered …`                     |
+| `RsqlUnsupportedSelectorException` | `Unsupported selector 'age'. Supported selectors: …`               |
+| `RsqlUnsupportedOperatorException` | `Operator =x= is not supported for selector 'name'`                 |
+| `RsqlInvalidValueException`        | `Invalid value 'abc' for selector 'age'`                            |
+| `RsqlLimitExceededException`       | `The expression has 12 comparisons, the maximum is 10`              |
+
+```java
+@ExceptionHandler( RsqlException.class )
+ResponseEntity<ProblemDetail> invalidQuery( final RsqlException e ) {
+    return ResponseEntity.badRequest().body( ProblemDetail.forStatusAndDetail( HttpStatus.BAD_REQUEST, e.getMessage() ) );
+}
+```
+
+### Filters in a Cursor
+
+The filter of a plain attribute comparison is serialized into the cursor. A `FilterRule` (e.g. of a selector handler
+or a scope) is not serialized on its own. `toFilterRule` creates a rule which keeps the RSQL expression as parameter
+`q`, so the next page parses the expression again:
+
+```java
+final var rule = rsqlFilterFactory.toFilterRule( rsqlQuery );   // empty rule for a blank expression
+
+// register the factory of the rule with the serializer
+RequestSerializer.create( b -> b.filterRuleFactory( rsqlFilterFactory.filterRuleName(),
+        rsqlFilterFactory::fromFilterRuleParameters ) );
+```
+
+The default rule name is `RSQL`; `withFilterRuleName( … )` sets another name.
 
 ## Custom Selectors
 

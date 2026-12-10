@@ -7,7 +7,6 @@ import io.vigier.cursorpaging.jpa.Filter;
 import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import org.springframework.core.convert.support.DefaultConversionService;
 
@@ -41,7 +40,7 @@ final class RsqlComparisonFilters {
 
     static void requireSupported( final RsqlComparison comparison ) {
         if ( !OPERATOR_MAP.containsKey( comparison.operator() ) ) {
-            throw new UnsupportedOperationException( "Operator not supported: " + comparison.operator()
+            throw new RsqlUnsupportedOperatorException( comparison.selector(), comparison.operator()
                     .getSymbol() );
         }
     }
@@ -53,11 +52,10 @@ final class RsqlComparisonFilters {
         if ( attribute.type() == String.class && WILDCARD_OPERATOR_MAP.containsKey( comparison.operator() ) ) {
             return wildcardAwareFilter( comparison, attribute, filterType, valueConverter );
         }
-        final var arguments = comparison.arguments()
+        final var values = comparison.arguments()
                 .stream()
-                .map( argument -> valueConverter.convert( attribute, argument ) )
+                .map( argument -> convert( comparison, attribute, argument, valueConverter ) )
                 .toList();
-        final var values = convertValues( arguments, attribute.type() );
         return Filter.create( b -> b.attribute( attribute )
                 .type( filterType )
                 .values( values ) );
@@ -78,21 +76,38 @@ final class RsqlComparisonFilters {
         }
         final var values = comparison.values()
                 .stream()
-                .map( argument -> valueConverter.convert( attribute, argument ) )
+                .map( argument -> convertString( comparison, attribute, argument, valueConverter ) )
                 .toList();
         return Filter.create( b -> b.attribute( attribute )
                 .type( filterType )
                 .values( values ) );
     }
 
-    private static List<? extends Comparable<?>> convertValues( final List<String> arguments,
-            final Class<? extends Comparable<?>> targetType ) {
-        if ( targetType == String.class ) {
-            return arguments;
+    /**
+     * Convert the argument with the value converter, and then to the type of the attribute.
+     */
+    private static Comparable<?> convert( final RsqlComparison comparison, final Attribute attribute,
+            final String argument, final RsqlValueConverter valueConverter ) {
+        final var value = convertString( comparison, attribute, argument, valueConverter );
+        if ( attribute.type() == String.class ) {
+            return value;
         }
-        return arguments.stream()
-                .map( v -> (Comparable<?>) CONVERSION_SERVICE.convert( v, (Class<?>) targetType ) )
-                .toList();
+        try {
+            return (Comparable<?>) CONVERSION_SERVICE.convert( value, (Class<?>) attribute.type() );
+        } catch ( final RuntimeException e ) {
+            throw new RsqlInvalidValueException( comparison.selector(), argument, e );
+        }
+    }
+
+    private static String convertString( final RsqlComparison comparison, final Attribute attribute,
+            final String argument, final RsqlValueConverter valueConverter ) {
+        try {
+            return valueConverter.convert( attribute, argument );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final RuntimeException e ) {
+            throw new RsqlInvalidValueException( comparison.selector(), argument, e );
+        }
     }
 
     private static DefaultConversionService createConversionService() {

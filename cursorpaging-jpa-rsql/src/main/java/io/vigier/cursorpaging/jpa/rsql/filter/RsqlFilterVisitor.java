@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -39,17 +40,25 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
     private final RsqlValueConverter valueConverter;
     private final Map<String, RsqlSelectorHandler> selectorHandlers;
     private final List<RsqlScope> scopes;
+    /**
+     * The allowed selectors, or {@code null} if all attribute paths are allowed.
+     */
+    private final RsqlSelectors selectors;
+    private final Supplier<List<String>> supportedSelectors;
 
     RsqlFilterVisitor( final AttributeResolver resolver ) {
-        this( resolver, RsqlValueConverter.IDENTITY, Map.of(), List.of() );
+        this( resolver, RsqlValueConverter.IDENTITY, Map.of(), List.of(), null, List::of );
     }
 
     RsqlFilterVisitor( final AttributeResolver resolver, final RsqlValueConverter valueConverter,
-            final Map<String, RsqlSelectorHandler> selectorHandlers, final List<RsqlScope> scopes ) {
+            final Map<String, RsqlSelectorHandler> selectorHandlers, final List<RsqlScope> scopes,
+            final RsqlSelectors selectors, final Supplier<List<String>> supportedSelectors ) {
         this.resolver = resolver;
         this.valueConverter = valueConverter;
         this.selectorHandlers = selectorHandlers;
         this.scopes = scopes;
+        this.selectors = selectors;
+        this.supportedSelectors = supportedSelectors;
     }
 
     @Override
@@ -127,17 +136,26 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
                 .findFirst();
     }
 
-    private static Stream<String> selectors( final Node node ) {
+    /**
+     * The selectors of all comparisons of the node.
+     */
+    static Stream<String> selectors( final Node node ) {
         return node instanceof final LogicalNode logical ? logical.getChildren()
                 .stream()
                 .flatMap( RsqlFilterVisitor::selectors )
                                                          : Stream.of( ((ComparisonNode) node).getSelector() );
     }
 
-    private static QueryElement toScopeFilter( final RsqlScope scope, final Node node ) {
+    private QueryElement toScopeFilter( final RsqlScope scope, final Node node ) {
+        final QueryElement filter;
+        try {
+            filter = scope.factory()
+                    .toFilter( stripPrefix( scope, node ) );
+        } catch ( final RsqlUnsupportedSelectorException e ) {
+            throw e.withPrefix( scope.prefix(), supportedSelectors.get() );
+        }
         return scope.wrapper()
-                .apply( scope.factory()
-                        .toFilter( stripPrefix( scope, node ) ) );
+                .apply( filter );
     }
 
     private static Node stripPrefix( final RsqlScope scope, final Node node ) {
@@ -161,6 +179,30 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
     private QueryElement toAttributeFilter( final ComparisonNode node ) {
         final var comparison = new RsqlComparison( node.getSelector(), node.getOperator(), node.getArguments() );
         RsqlComparisonFilters.requireSupported( comparison );
-        return RsqlComparisonFilters.toFilter( comparison, resolver.resolve( node.getSelector() ), valueConverter );
+        return RsqlComparisonFilters.toFilter( comparison, resolve( node.getSelector() ), valueConverter );
+    }
+
+    /**
+     * Resolve the selector (an allowed selector, if the selectors are restricted) to an attribute. An
+     * {@link IllegalArgumentException} of the resolver (e.g. of the JPA metamodel) becomes a
+     * {@link RsqlUnsupportedSelectorException}.
+     */
+    private Attribute resolve( final String selector ) {
+        final RsqlSelectors.Target target;
+        if ( selectors == null ) {
+            target = new RsqlSelectors.Target( selector, false );
+        } else {
+            target = selectors.target( selector )
+                    .orElseThrow( () -> new RsqlUnsupportedSelectorException( selector, supportedSelectors.get() ) );
+        }
+        final Attribute attribute;
+        try {
+            attribute = resolver.resolve( target.path() );
+        } catch ( final RsqlException e ) {
+            throw e;
+        } catch ( final IllegalArgumentException e ) {
+            throw new RsqlUnsupportedSelectorException( selector, supportedSelectors.get(), e );
+        }
+        return target.ignoreCase() ? attribute.withIgnoreCase() : attribute;
     }
 }

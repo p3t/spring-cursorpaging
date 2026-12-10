@@ -70,7 +70,8 @@ public record RsqlComparison( String selector, ComparisonOperator operator, List
      *
      * @param attribute the attribute to compare
      * @return the filter
-     * @throws UnsupportedOperationException if the operator is not supported
+     * @throws RsqlUnsupportedOperatorException if the operator is not supported
+     * @throws RsqlInvalidValueException        if an argument cannot be converted
      */
     public QueryElement toFilter( final Attribute attribute ) {
         return toFilter( attribute, RsqlValueConverter.IDENTITY );
@@ -83,7 +84,8 @@ public record RsqlComparison( String selector, ComparisonOperator operator, List
      * @param attribute      the attribute to compare
      * @param valueConverter converts the raw arguments
      * @return the filter
-     * @throws UnsupportedOperationException if the operator is not supported
+     * @throws RsqlUnsupportedOperatorException if the operator is not supported
+     * @throws RsqlInvalidValueException        if an argument cannot be converted
      */
     public QueryElement toFilter( final Attribute attribute, final RsqlValueConverter valueConverter ) {
         return RsqlComparisonFilters.toFilter( this, attribute, valueConverter );
