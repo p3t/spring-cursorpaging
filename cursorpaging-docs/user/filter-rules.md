@@ -21,7 +21,34 @@ public interface FilterRule extends QueryElement {
 ```
 
 A `FilterRule` has full access to the JPA `CriteriaBuilder` and `Root` via the `QueryBuilder`, so you can create
-arbitrarily complex predicates.
+arbitrarily complex predicates. For a rule which is only a predicate (e.g. as part of another filter), use
+`FilterRule.of`:
+
+```java
+FilterRule rule = FilterRule.of( qb -> qb.cb().isNotNull( qb.root().get( DataRecord_.NAME ) ) );
+```
+
+### Subqueries
+
+`QueryBuilder.subquery( type )` creates a subquery (nested into the current subquery, if any), and
+`QueryBuilder.forSubquery( subquery, root )` returns a query builder for the predicates on the root of a subquery. With
+it, any `QueryElement` of another entity can be applied in a subquery:
+
+```java
+public Predicate toPredicate( final QueryBuilder cqb ) {
+    final var cb = cqb.cb();
+    final var subquery = cqb.subquery( Integer.class );
+    final var entry = subquery.from( AccessEntry.class );
+    final var entryFilter = Filters.attribute( AccessEntry_.subject ).equalTo( "user-a" );
+    subquery.select( cb.literal( 1 ) )
+            .where( cb.equal( entry.get( AccessEntry_.SECURITY_CLASS ), cqb.root().get( DataRecord_.SECURITY_CLASS ) ),
+                    entryFilter.toPredicate( cqb.forSubquery( subquery, entry ) ) );
+    return cb.exists( subquery );
+}
+```
+
+For the elements of a collection attribute, `Filters.exists` / `Filters.notExists` already create such a subquery (see
+[Filtering](filtering.md#conditions-on-one-element-of-a-collection-exists)).
 
 ## Example: ACL Check
 
@@ -70,6 +97,10 @@ void example() {
 
     // Records that have at least one tag
     FilterRule hasTags = Rules.where( DataRecord_.tags ).isNotEmpty();
+
+    // Records with a tag "red" / without a tag "red" (EXISTS / NOT EXISTS)
+    FilterRule red = Rules.where( DataRecord_.tags ).anyMatch( Filters.attribute( Tag_.name ).equalTo( "red" ) );
+    FilterRule notRed = Rules.where( DataRecord_.tags ).noneMatch( Filters.attribute( Tag_.name ).equalTo( "red" ) );
 
     PageRequest.create( b -> b //
             .asc( DataRecord_.id ) //

@@ -5,6 +5,7 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Function;
@@ -44,6 +45,32 @@ public interface QueryBuilder {
      * @return the root
      */
     <E> Root<E> root();
+
+    /**
+     * Create a subquery, e.g. for an {@code EXISTS} condition. Within the predicates of a subquery (see
+     * {@link #forSubquery(Subquery, Root)}), the subquery is nested into that subquery.
+     *
+     * @param type the result type of the subquery
+     * @param <T>  the result type
+     * @return the new subquery
+     */
+    default <T> Subquery<T> subquery( final Class<T> type ) {
+        return query().subquery( type );
+    }
+
+    /**
+     * Create a query builder for the predicates of a subquery, e.g. to apply a {@link QueryElement} of another entity
+     * in an {@code EXISTS} subquery. The predicates of the returned builder use the given root. The methods which modify
+     * the query ({@code andWhere}, {@code orWhere}, {@code orderBy}) still modify the main query.
+     *
+     * @param subquery the subquery
+     * @param root     the root of the subquery the predicates apply to
+     * @param <C>      the entity type of the root
+     * @return the query builder for the subquery
+     */
+    default <C> QueryBuilder forSubquery( final Subquery<?> subquery, final Root<C> root ) {
+        throw new UnsupportedOperationException( "Subqueries are not supported by " + getClass().getName() );
+    }
 
     /**
      * Low level access to the entity manager

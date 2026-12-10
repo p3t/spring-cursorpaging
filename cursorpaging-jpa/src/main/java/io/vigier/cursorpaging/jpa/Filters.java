@@ -1,6 +1,7 @@
 package io.vigier.cursorpaging.jpa;
 
 import io.vigier.cursorpaging.jpa.filter.AndFilter;
+import io.vigier.cursorpaging.jpa.filter.ExistsFilter;
 import io.vigier.cursorpaging.jpa.filter.OrFilter;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.util.List;
@@ -363,6 +364,36 @@ public final class Filters {
      */
     public static AndFilter and( final List<QueryElement> filters ) {
         return AndFilter.of( filters );
+    }
+
+    /**
+     * Creates a filter which matches the entities with at least one element in the collection which matches the
+     * element filter. All conditions of the element filter apply to the same element (see {@link ExistsFilter}).
+     *
+     * @param collection    the name of the collection attribute, e.g. {@code items}
+     * @param elementType   the element type of the collection
+     * @param elementFilter the filter of the element, with attributes of the element type
+     * @param <C>           the element type
+     * @return the filter
+     */
+    public static <C> ExistsFilter<C> exists( final String collection, final Class<C> elementType,
+            final QueryElement elementFilter ) {
+        return ExistsFilter.exists( collection, elementType, elementFilter );
+    }
+
+    /**
+     * Creates a filter which matches the entities without an element in the collection which matches the element
+     * filter (see {@link ExistsFilter}).
+     *
+     * @param collection    the name of the collection attribute, e.g. {@code items}
+     * @param elementType   the element type of the collection
+     * @param elementFilter the filter of the element, with attributes of the element type
+     * @param <C>           the element type
+     * @return the filter
+     */
+    public static <C> ExistsFilter<C> notExists( final String collection, final Class<C> elementType,
+            final QueryElement elementFilter ) {
+        return ExistsFilter.notExists( collection, elementType, elementFilter );
     }
 
     /**

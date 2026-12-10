@@ -111,6 +111,31 @@ record without tags. This applies to every attribute path with a segment (except
 `@ElementCollection` attributes. Declare the collection type when creating a segment by name, e.g.
 `Attribute.of( "tags", Set.class, "name", String.class )`.
 
+### Conditions on One Element of a Collection (EXISTS)
+
+`Filters.exists` applies a filter of the element type in a correlated `EXISTS` subquery. All conditions of the element
+filter apply to the **same** element, and each entity is returned only once:
+
+```java
+void example() {
+    // records with a tag named "red" or "blue"
+    PageRequest.create( b -> b.asc( DataRecord_.id )
+            .filter( Filters.exists( DataRecord_.TAGS, Tag.class,
+                    Filters.attribute( Tag_.name ).in( "red", "blue" ) ) ) );
+
+    // records with a tag "red" and a (different) tag "green": two EXISTS filters
+    PageRequest.create( b -> b.asc( DataRecord_.id )
+            .filter( Filters.and(
+                    Filters.exists( DataRecord_.TAGS, Tag.class, Filters.attribute( Tag_.name ).equalTo( "red" ) ),
+                    Filters.exists( DataRecord_.TAGS, Tag.class, Filters.attribute( Tag_.name ).equalTo( "green" ) ) ) ) );
+}
+```
+
+`Filters.notExists` matches the entities without a matching element (an empty element filter, e.g. `Filters.and()`,
+matches every element). The filter is a `FilterRule` without parameters: use `Rules.where( DataRecord_.tags )
+.anyMatch( … )` / `.noneMatch( … )` for a named rule which can be restored from a cursor (see
+[Filter Rules](filter-rules.md)).
+
 ### Map Entries
 
 An entry of a map attribute with basic values (e.g. `@ElementCollection Map<String, String> labels`) is addressed with

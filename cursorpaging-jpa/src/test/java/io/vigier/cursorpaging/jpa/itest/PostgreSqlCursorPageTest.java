@@ -1253,6 +1253,109 @@ class PostgreSqlCursorPageTest {
         assertThat( result3.getContent() ).isNotEmpty();
         assertThat( result3.getTotalCount() ).isPresent().get().isEqualTo( (long) all.size() );
     }
+
+    // -- exists filter --
+
+    private static QueryElement tagName( final String name ) {
+        return attribute( Tag_.name ).equalTo( name );
+    }
+
+    private static long countWithTags( final List<DataRecord> records, final String... names ) {
+        return records.stream()
+                .filter( r -> r.getTags()
+                        .stream()
+                        .map( Tag::getName )
+                        .toList()
+                        .containsAll( List.of( names ) ) )
+                .count();
+    }
+
+    private List<DataRecord> loadAllPages( final QueryElement filter ) {
+        final var all = new ArrayList<DataRecord>();
+        Optional<PageRequest<DataRecord>> request = Optional.of(
+                PageRequest.create( b -> b.pageSize( 7 ).asc( DataRecord_.id ).filter( filter ) ) );
+        while ( request.isPresent() ) {
+            final var page = dataRecordRepository.loadPage( request.get() );
+            all.addAll( page.getContent() );
+            request = page.next();
+        }
+        return all;
+    }
+
+    @Test
+    void shouldFilterByExistingElementOfCollectionWithoutDuplicates() {
+        final var data = defaultData( 50 ).records();
+
+        final var result = loadAllPages( Filters.exists( DataRecord_.TAGS, Tag.class,
+                Filters.or( tagName( TAG_RED ), tagName( TestData.TAG_BLUE ) ) ) );
+
+        final long expected = data.stream()
+                .filter( r -> r.getTags()
+                        .stream()
+                        .anyMatch( t -> t.getName().equals( TAG_RED ) || t.getName().equals( TestData.TAG_BLUE ) ) )
+                .count();
+        assertThat( expected ).isPositive();
+        assertThat( result ).map( DataRecord::getId )
+                .hasSize( (int) expected )
+                .doesNotHaveDuplicates();
+    }
+
+    @Test
+    void shouldApplyAllConditionsOfExistsFilterToTheSameElement() {
+        final var data = defaultData( 50 ).records();
+        final var pair = data.stream()
+                .filter( r -> r.getTags().size() == 2 )
+                .findFirst()
+                .orElseThrow()
+                .getTags()
+                .stream()
+                .map( Tag::getName )
+                .toList();
+        final var first = pair.get( 0 );
+        final var second = pair.get( 1 );
+
+        final var sameElement = loadAllPages( Filters.exists( DataRecord_.TAGS, Tag.class,
+                Filters.and( tagName( first ), tagName( second ) ) ) );
+        final var twoElements = loadAllPages(
+                Filters.and( Filters.exists( DataRecord_.TAGS, Tag.class, tagName( first ) ),
+                        Filters.exists( DataRecord_.TAGS, Tag.class, tagName( second ) ) ) );
+
+        assertThat( sameElement ).isEmpty();
+        assertThat( twoElements ).hasSize( (int) countWithTags( data, first, second ) )
+                .isNotEmpty();
+    }
+
+    @Test
+    void shouldFilterByMissingElementOfCollection() {
+        final var data = defaultData( 50 ).records();
+
+        final var withoutRed = loadAllPages( Filters.notExists( DataRecord_.TAGS, Tag.class, tagName( TAG_RED ) ) );
+        final var withoutTags = loadAllPages( Filters.notExists( DataRecord_.TAGS, Tag.class, Filters.and() ) );
+
+        assertThat( withoutRed ).hasSize( (int) (data.size() - countWithTags( data, TAG_RED )) );
+        assertThat( withoutTags ).hasSize( (int) data.stream()
+                .filter( r -> r.getTags().isEmpty() )
+                .count() );
+    }
+
+    @Test
+    void shouldCountWithExistsFilterAndFilterRuleOfFunction() {
+        final var data = defaultData( 50 ).records();
+        final var request = PageRequest.<DataRecord>create( b -> b.pageSize( 5 ).asc( DataRecord_.id )
+                .filter( Filters.exists( DataRecord_.TAGS, Tag.class,
+                        FilterRule.of( qb -> qb.cb().equal( qb.root().get( Tag_.NAME ), TAG_RED ) ) ) ) );
+
+        assertThat( dataRecordRepository.count( request ) ).isEqualTo( countWithTags( data, TAG_RED ) );
+    }
+
+    @Test
+    void shouldFilterWithAnyMatchAndNoneMatchRules() {
+        final var data = defaultData( 50 ).records();
+
+        final var anyRed = loadAllPages( Rules.where( DataRecord_.tags ).anyMatch( tagName( TAG_RED ) ) );
+        final var noneRed = loadAllPages( Rules.where( DataRecord_.tags ).noneMatch( tagName( TAG_RED ) ) );
+
+        assertThat( anyRed ).hasSize( (int) countWithTags( data, TAG_RED ) );
+        assertThat( noneRed ).hasSize( data.size() - anyRed.size() );
+    }
 }
-
-

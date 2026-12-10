@@ -5,6 +5,7 @@ import io.vigier.cursorpaging.jpa.Order;
 import io.vigier.cursorpaging.jpa.QueryBuilder;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.*;
+import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,12 @@ public class CriteriaQueryBuilder<E, R> implements QueryBuilder {
     private final Root<E> root;
     private final Class<E> entityType;
     private final EntityManager entityManager;
+    /**
+     * The subquery of {@link #root}, if this builder creates the predicates of a subquery (see
+     * {@link #forSubquery(Subquery, Root)}), otherwise {@code null}.
+     */
+    @Getter( AccessLevel.NONE )
+    private final Subquery<?> subquery;
 
     public static <T> CriteriaQueryBuilder<T, T> forEntity( final Class<T> entityType,
             final EntityManager entityManager ) {
@@ -71,6 +78,23 @@ public class CriteriaQueryBuilder<E, R> implements QueryBuilder {
                 .root( root )
                 .entityType( entityType )
                 .entityManager( entityManager )
+                .build();
+    }
+
+    @Override
+    public <T> Subquery<T> subquery( final Class<T> type ) {
+        return subquery != null ? subquery.subquery( type ) : query.subquery( type );
+    }
+
+    @Override
+    public <C> QueryBuilder forSubquery( final Subquery<?> subquery, final Root<C> root ) {
+        return CriteriaQueryBuilder.<C, R>builder()
+                .query( query )
+                .cb( cb )
+                .root( root )
+                .entityType( root.getModel().getJavaType() )
+                .entityManager( entityManager )
+                .subquery( subquery )
                 .build();
     }
 

@@ -1,5 +1,6 @@
 package io.vigier.cursorpaging.jpa;
 
+import io.vigier.cursorpaging.jpa.filter.ExistsFilter;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.metamodel.PluralAttribute;
 import java.util.HashMap;
@@ -48,6 +49,49 @@ public class Rules {
     @RequiredArgsConstructor
     public static class CollectionRuleCreator extends RuleCreator<CollectionRuleCreator> {
         private final PluralAttribute<?, ?, ?> attribute;
+
+        /**
+         * Create a rule which matches the entities with at least one element of the collection which matches the
+         * element filter. All conditions of the element filter apply to the same element (see {@link ExistsFilter}).
+         *
+         * @param elementFilter the filter of the element, with attributes of the element type
+         * @return the rule
+         */
+        public FilterRule anyMatch( final QueryElement elementFilter ) {
+            return existsRule( ExistsFilter.exists( attribute.getName(), attribute.getElementType()
+                    .getJavaType(), elementFilter ) );
+        }
+
+        /**
+         * Create a rule which matches the entities without an element of the collection which matches the element
+         * filter (see {@link ExistsFilter}).
+         *
+         * @param elementFilter the filter of the element, with attributes of the element type
+         * @return the rule
+         */
+        public FilterRule noneMatch( final QueryElement elementFilter ) {
+            return existsRule( ExistsFilter.notExists( attribute.getName(), attribute.getElementType()
+                    .getJavaType(), elementFilter ) );
+        }
+
+        private FilterRule existsRule( final ExistsFilter<?> filter ) {
+            return new FilterRule() {
+                @Override
+                public Predicate toPredicate( final QueryBuilder cqb ) {
+                    return filter.toPredicate( cqb );
+                }
+
+                @Override
+                public Map<String, List<String>> parameters() {
+                    return CollectionRuleCreator.this.parameters();
+                }
+
+                @Override
+                public String name() {
+                    return CollectionRuleCreator.this.name();
+                }
+            };
+        }
 
         public FilterRule isEmpty() {
             return new FilterRule() {
