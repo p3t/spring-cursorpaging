@@ -99,10 +99,13 @@ public final class RsqlFilterFactory<T> {
      * <p>
      * Within an AND, all operands which only contain comparisons of the scope are combined into one filter of the
      * scope. An operand which also contains other comparisons gets its own scope filters. For example, with the scope
-     * {@code module.}, the expression {@code status==ERROR;module.type==A;module.version=ge=2} creates the filter of
-     * {@code status} and one scope filter for {@code type==A;version=ge=2}.
+     * {@code item.}, the expression {@code status==OPEN;item.sku==A;item.qty=gt=2} creates the filter of
+     * {@code status} and one scope filter for {@code sku==A;qty=gt=2}.
+     * <p>
+     * Same as {@link #withScope(String, RsqlFilterFactory, UnaryOperator, RsqlScopeGrouping)} with
+     * {@link RsqlScopeGrouping#SHARED}.
      *
-     * @param prefix       the selector prefix, e.g. {@code module.}
+     * @param prefix       the selector prefix, e.g. {@code item.}
      * @param scopeFactory the factory for the selectors without the prefix
      * @param wrapper      creates the filter of this factory's entity from the filter of the scope, e.g. an
      *                     {@code EXISTS} subquery
@@ -110,8 +113,29 @@ public final class RsqlFilterFactory<T> {
      */
     public RsqlFilterFactory<T> withScope( final String prefix, final RsqlFilterFactory<?> scopeFactory,
             final UnaryOperator<QueryElement> wrapper ) {
+        return withScope( prefix, scopeFactory, wrapper, RsqlScopeGrouping.SHARED );
+    }
+
+    /**
+     * Create a copy of this factory with a scope: comparisons whose selector starts with the prefix are parsed (without
+     * the prefix) with the given factory, e.g. the factory of a related entity.
+     * <p>
+     * The grouping defines how the operands of the scope within an AND are combined into scope filters. With
+     * {@link RsqlScopeGrouping#PER_AND_GROUP}, each AND group in parentheses gets its own scope filter, e.g. with the
+     * scope {@code item.}, the expression {@code (item.sku==A;item.qty=gt=2);(item.sku==B;item.qty=gt=5)} creates two
+     * scope filters (one item like A and one item like B).
+     *
+     * @param prefix       the selector prefix, e.g. {@code item.}
+     * @param scopeFactory the factory for the selectors without the prefix
+     * @param wrapper      creates the filter of this factory's entity from the filter of the scope, e.g. an
+     *                     {@code EXISTS} subquery
+     * @param grouping     how the operands of the scope within an AND are combined into scope filters
+     * @return a new factory
+     */
+    public RsqlFilterFactory<T> withScope( final String prefix, final RsqlFilterFactory<?> scopeFactory,
+            final UnaryOperator<QueryElement> wrapper, final RsqlScopeGrouping grouping ) {
         final var newScopes = new ArrayList<>( scopes );
-        newScopes.add( new RsqlScope( prefix, scopeFactory, wrapper ) );
+        newScopes.add( new RsqlScope( prefix, scopeFactory, wrapper, grouping ) );
         return new RsqlFilterFactory<>( attributeResolver, valueConverter, selectorHandlers, List.copyOf( newScopes ) );
     }
 

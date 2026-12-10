@@ -209,6 +209,35 @@ Within an AND, all operands which only contain comparisons of the scope form **o
 | `(item.sku==A;item.qty=gt=2),item.sku==B`        | one scope filter for the complete expression            |
 | `item.sku==A;(status==OPEN,item.qty=gt=2)`       | `sku==A` and `qty=gt=2` are two separate scope filters  |
 
+### One Scope Filter per AND Group
+
+With the default grouping, a query cannot ask for several elements, e.g. "an order with an item like A **and** an
+item like B": `(item.sku==A;item.qty=gt=2);(item.sku==B;item.qty=gt=5)` forms one scope filter, which no single item
+can match. With `RsqlScopeGrouping.PER_AND_GROUP`, each AND group in parentheses which only contains comparisons of the
+scope forms its own scope filter:
+
+```java
+return RsqlFilterFactory.of( entityManager, Order.class )
+        .withScope( "item.", itemFactory, ItemExistsRule::new, RsqlScopeGrouping.PER_AND_GROUP );
+```
+
+| Expression                                                   | Scope filters                                     |
+|--------------------------------------------------------------|---------------------------------------------------|
+| `item.sku==A;item.qty=gt=2`                                  | one (unchanged)                                   |
+| `(item.sku==A;item.qty=gt=2);(item.sku==B;item.qty=gt=5)`    | two: an item like A and an item like B            |
+| `item.sku==A;(item.qty=gt=2;item.price=lt=10)`               | two: `sku==A` and `qty=gt=2;price=lt=10`          |
+| `item.sku==A;(item.qty==1,item.qty==2)`                      | one: an OR group stays in the shared scope filter |
+| `(item.sku==A;(item.qty=gt=2;item.price=lt=10));item.sku==B` | two: only the outermost groups are separated      |
+
+Notes:
+
+- Scope comparisons outside of parentheses and OR groups in parentheses still form one shared scope filter.
+- Parentheses around an AND group of the scope change the meaning: drop them to get one scope filter.
+- Parentheses around a single comparison or around the complete expression have no effect: `(item.sku==A)` is the
+  same as `item.sku==A`.
+- Two scope filters can be matched by the same element, e.g. `(item.sku==A;item.qty=gt=2);(item.sku==A;item.price=lt=10)`
+  matches an order with one item `A` with a quantity of 3 and a price of 5.
+
 ## Credits
 
 This module uses the open-source [`rsql-parser`](https://github.com/jirutka/rsql-parser)

@@ -210,8 +210,100 @@ class RsqlFilterFactoryTest {
                 .name() ).isEqualTo( "name" );
     }
 
+    @Test
+    void shouldCombineAndGroupsOfScopeWithSharedGrouping() {
+        final var result = (ScopeFilter) scoped().toFilter( "(sub.name==A;sub.age==1);(sub.name==B;sub.age==2)" );
+
+        assertThat( result.inner() ).isInstanceOf( AndFilter.class );
+    }
+
+    @Test
+    void shouldCreateScopeFilterPerAndGroup() {
+        final AndFilter result = (AndFilter) perAndGroup().toFilter(
+                "(sub.name==A;sub.age==1);(sub.name==B;sub.age==2)" );
+
+        assertThat( result.filters() ).hasSize( 2 )
+                .allSatisfy( f -> assertThat( ((ScopeFilter) f).inner() ).isInstanceOf( AndFilter.class ) );
+        assertThat( result.filters() ).map( f -> names( ((ScopeFilter) f).inner() ) )
+                .containsExactly( List.of( "name", "age" ), List.of( "name", "age" ) );
+    }
+
+    @Test
+    void shouldSeparateAndGroupFromComparisonsOfScope() {
+        final AndFilter result = (AndFilter) perAndGroup().toFilter(
+                "age==1;sub.name==A;(sub.age==1;sub.name==B);sub.age==3" );
+
+        assertThat( result.filters() ).hasSize( 3 );
+        assertThat( result.filters()
+                .getFirst() ).isInstanceOf( Filter.class );
+        assertThat( names( ((ScopeFilter) result.filters()
+                .get( 1 )).inner() ) ).containsExactly( "age", "name" );
+        assertThat( names( ((ScopeFilter) result.filters()
+                .get( 2 )).inner() ) ).containsExactly( "name", "age" );
+    }
+
+    @Test
+    void shouldKeepOrGroupInSharedScopeFilter() {
+        final var result = (ScopeFilter) perAndGroup().toFilter( "sub.name==A;(sub.age==1,sub.age==2)" );
+
+        final var inner = (AndFilter) result.inner();
+        assertThat( inner.filters() ).hasSize( 2 );
+        assertThat( inner.filters()
+                .get( 1 ) ).isInstanceOf( OrFilter.class );
+    }
+
+    @Test
+    void shouldCreateScopeFilterPerAndGroupWithinOr() {
+        final OrFilter result = (OrFilter) perAndGroup().toFilter(
+                "age==1,((sub.name==A;sub.age==1);(sub.name==B;sub.age==2))" );
+
+        assertThat( result.filters()
+                .getFirst() ).isInstanceOf( Filter.class );
+        assertThat( ((AndFilter) result.filters()
+                .get( 1 )).filters() ).hasSize( 2 )
+                .allSatisfy( f -> assertThat( f ).isInstanceOf( ScopeFilter.class ) );
+    }
+
+    @Test
+    void shouldNotSeparateNestedGroupsWithinAndGroup() {
+        final AndFilter result = (AndFilter) perAndGroup().toFilter(
+                "(sub.name==A;(sub.age==1;sub.age=lt=5));sub.name==B" );
+
+        assertThat( result.filters() ).hasSize( 2 );
+        final var group = (AndFilter) ((ScopeFilter) result.filters()
+                .getFirst()).inner();
+        assertThat( group.filters()
+                .get( 1 ) ).isInstanceOf( AndFilter.class );
+    }
+
+    @Test
+    void shouldCreateOneScopeFilterPerAndGroupForSingleExpression() {
+        final var result = (ScopeFilter) perAndGroup().toFilter( "sub.name==A;sub.age==1" );
+
+        assertThat( names( result.inner() ) ).containsExactly( "name", "age" );
+    }
+
+    @Test
+    void shouldNotSeparateSingleComparisonInParentheses() {
+        final var result = (ScopeFilter) perAndGroup().toFilter( "(sub.name==A);(sub.age==1)" );
+
+        assertThat( names( result.inner() ) ).containsExactly( "name", "age" );
+    }
+
+    private static List<String> names( final QueryElement element ) {
+        return ((AndFilter) element).filters()
+                .stream()
+                .map( f -> ((Filter) f).attribute()
+                        .name() )
+                .toList();
+    }
+
     private RsqlFilterFactory<TestEntity> scoped() {
         return factory.withScope( "sub.", factory, ScopeFilter::new );
+    }
+
+    private RsqlFilterFactory<TestEntity> perAndGroup() {
+        return factory.withScope( "sub.", factory, ScopeFilter::new, RsqlScopeGrouping.PER_AND_GROUP );
     }
 
     private record ScopeFilter( QueryElement inner ) implements FilterRule {

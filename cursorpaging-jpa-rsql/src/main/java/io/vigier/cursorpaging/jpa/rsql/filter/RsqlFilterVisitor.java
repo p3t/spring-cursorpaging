@@ -79,7 +79,8 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
 
     @Override
     public QueryElement visit( final AndNode node, final Void unused ) {
-        return scopeOf( node ).map( scope -> toScopeFilter( scope, node ) )
+        return scopeOf( node ).filter( scope -> !hasSeparateGroup( scope, node ) )
+                .map( scope -> toScopeFilter( scope, node ) )
                 .orElseGet( () -> toAndFilter( node ) );
     }
 
@@ -105,18 +106,39 @@ class RsqlFilterVisitor implements RSQLVisitor<QueryElement, Void> {
     }
 
     /**
-     * Combines the operands of the AND which only contain comparisons of one scope into one filter of the scope.
+     * Combines the operands of the AND which only contain comparisons of one scope into one filter of the scope. With
+     * {@link RsqlScopeGrouping#PER_AND_GROUP}, an AND group of the scope gets its own filter of the scope.
      */
     private QueryElement toAndFilter( final AndNode node ) {
         final var elements = new ArrayList<QueryElement>();
         final var scoped = new LinkedHashMap<RsqlScope, List<Node>>();
         for ( final var child : node.getChildren() ) {
-            scopeOf( child ).ifPresentOrElse( scope -> scoped.computeIfAbsent( scope, s -> new ArrayList<>() )
-                    .add( child ), () -> elements.add( child.accept( this ) ) );
+            final var scope = scopeOf( child );
+            if ( scope.isEmpty() ) {
+                elements.add( child.accept( this ) );
+            } else if ( isSeparateGroup( scope.get(), child ) ) {
+                elements.add( toScopeFilter( scope.get(), child ) );
+            } else {
+                scoped.computeIfAbsent( scope.get(), s -> new ArrayList<>() )
+                        .add( child );
+            }
         }
         scoped.forEach( ( scope, nodes ) -> elements.add(
                 toScopeFilter( scope, nodes.size() == 1 ? nodes.getFirst() : new AndNode( nodes ) ) ) );
         return Filters.and( elements );
+    }
+
+    private static boolean hasSeparateGroup( final RsqlScope scope, final AndNode node ) {
+        return node.getChildren()
+                .stream()
+                .anyMatch( child -> isSeparateGroup( scope, child ) );
+    }
+
+    /**
+     * An operand of an AND (of the scope) which is an AND itself, i.e. a group in parentheses.
+     */
+    private static boolean isSeparateGroup( final RsqlScope scope, final Node child ) {
+        return scope.separatesAndGroups() && child instanceof AndNode;
     }
 
     /**
