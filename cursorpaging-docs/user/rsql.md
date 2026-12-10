@@ -171,10 +171,14 @@ the entities with both tags. To apply several conditions to the same element, us
 [collection scope](#scopes).
 
 The collection can be reached through to-one associations (`customer.orders.total=gt=100`), and the path after the
-collection can contain another collection (`orders.items.sku==A`). Collections of basic or embeddable values and maps
-are not supported this way (see [Map Entries](#map-entries) for maps). If the factory has a customized attribute
-resolver (`withAttributeResolver`), paths through collections are only supported for the selectors of
-`withSelectors`, so the customized resolver is not bypassed.
+collection can contain another collection (`orders.items.sku==A`).
+
+The `EXISTS` subquery is used for collections of entities. A path through a collection of embeddable values, or any
+path through a collection if the factory has a customized attribute resolver (`withAttributeResolver`) and no
+`withSelectors` (so the customized resolver is not bypassed), is resolved by the attribute resolver instead. It creates
+a plain filter on the joined collection with the same semantics: a positive comparison matches entities with at least
+one matching element, a negated one is a `NOT EXISTS` (see [Filtering](filtering.md#to-many-relationships)). Maps are
+addressed by entry (see [Map Entries](#map-entries)).
 
 ### Value Converter
 

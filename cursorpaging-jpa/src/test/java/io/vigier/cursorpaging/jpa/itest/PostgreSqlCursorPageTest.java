@@ -1418,4 +1418,34 @@ class PostgreSqlCursorPageTest {
         assertThat( escaped ).containsExactlyInAnyOrderElementsOf( plain );
         assertThat( literalPercent ).isEmpty();
     }
+
+    @Test
+    void shouldApplyNegatedFilterOnCollectionPathWithinExistsSubquery() {
+        final var data = defaultData( 30 );
+        final var levelsWithStandard = data.accessEntries()
+                .stream()
+                .filter( ae -> ae.getSubject().equals( TestData.SUBJECT_READ_STANDARD ) )
+                .map( ae -> ae.getSecurityClass().getLevel() )
+                .toList();
+        final var levelsWithEntries = data.accessEntries()
+                .stream()
+                .map( ae -> ae.getSecurityClass().getLevel() )
+                .toList();
+
+        // records with an access entry whose security class has no entry for the subject: the negated filter on the
+        // collection path creates a NOT EXISTS nested into the EXISTS subquery
+        final var result = loadAllPages( Filters.exists( "securityClass.accessEntries", AccessEntry.class,
+                attribute( AccessEntry_.securityClass, SecurityClass_.accessEntries, AccessEntry_.subject ).notEqualTo(
+                        TestData.SUBJECT_READ_STANDARD ) ) );
+
+        final long expected = data.records()
+                .stream()
+                .map( r -> r.getSecurityClass().getLevel() )
+                .filter( level -> levelsWithEntries.contains( level ) && !levelsWithStandard.contains( level ) )
+                .count();
+        assertThat( expected ).isPositive();
+        assertThat( result ).map( DataRecord::getId )
+                .hasSize( (int) expected )
+                .doesNotHaveDuplicates();
+    }
 }

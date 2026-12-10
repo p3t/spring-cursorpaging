@@ -40,7 +40,9 @@ public enum FilterType implements FilterOperation {
      */
     LIKE_ESCAPED( FilterType::likeEscaped ),
     /**
-     * Negation of {@link #LIKE_ESCAPED}: matches when the attribute is like none of the given patterns.
+     * Negation of {@link #LIKE_ESCAPED}: matches when the attribute is like none of the given patterns. For an
+     * attribute of a collection it matches the entities without any element like one of the patterns (see
+     * {@link QueryBuilder#noneMatch}).
      */
     NOT_LIKE_ESCAPED( FilterType::notLikeEscaped ),
     ALWAYS( FilterType::always ) {
@@ -122,7 +124,7 @@ public enum FilterType implements FilterOperation {
 
     private static Predicate notLikeEscaped( final QueryBuilder qb, final Attribute attribute,
             final List<? extends Comparable<?>> values ) {
-        return qb.cb().not( likeEscaped( qb, attribute, values ) );
+        return qb.noneMatch( attribute, q -> likeEscaped( q, attribute, values ) );
     }
 
     private static Predicate likeEscaped( final QueryBuilder qb, final Attribute attribute,
