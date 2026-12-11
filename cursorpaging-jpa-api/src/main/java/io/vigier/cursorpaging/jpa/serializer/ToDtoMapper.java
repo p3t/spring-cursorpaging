@@ -127,6 +127,7 @@ class ToDtoMapper<E> {
     private static Cursor.Attribute attributeOf( final Attribute attribute ) {
         return Cursor.Attribute.newBuilder()
                 .setName( attribute.name() )
+                .setIgnoreCase( attribute.ignoreCase() )
                 .build();
     }
 

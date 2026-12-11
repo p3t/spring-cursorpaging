@@ -210,7 +210,7 @@ public class Attribute {
      *                   operations.
      * @return New attribute with flag set.
      */
-    Attribute ignoreCase(final boolean ignoreCase) {
+    public Attribute ignoreCase(final boolean ignoreCase) {
         return toBuilder().ignoreCase(ignoreCase)
                 .build();
     }
