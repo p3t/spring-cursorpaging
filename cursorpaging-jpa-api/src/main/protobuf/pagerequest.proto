@@ -4,6 +4,7 @@ option java_outer_classname = "Cursor";
 
 message Attribute {
   string name = 1;
+  bool ignore_case = 2; // Compare case-insensitive (defaults to false for older cursors)
 }
 
 message Value {

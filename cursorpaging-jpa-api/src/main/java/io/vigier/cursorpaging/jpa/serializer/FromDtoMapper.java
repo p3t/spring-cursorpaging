@@ -1,30 +1,20 @@
 package io.vigier.cursorpaging.jpa.serializer;
 
-import io.vigier.cursorpaging.jpa.Attribute;
-import io.vigier.cursorpaging.jpa.AttributeResolver;
-import io.vigier.cursorpaging.jpa.Filter;
-import io.vigier.cursorpaging.jpa.FilterRule;
-import io.vigier.cursorpaging.jpa.Order;
-import io.vigier.cursorpaging.jpa.PageRequest;
-import io.vigier.cursorpaging.jpa.Position;
-import io.vigier.cursorpaging.jpa.QueryElement;
+import io.vigier.cursorpaging.jpa.*;
 import io.vigier.cursorpaging.jpa.filter.AndFilter;
 import io.vigier.cursorpaging.jpa.filter.FilterList;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
 import io.vigier.cursorpaging.jpa.filter.OrFilter;
 import io.vigier.cursorpaging.jpa.serializer.dto.Cursor;
 import io.vigier.cursorpaging.jpa.serializer.dto.Cursor.Value;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Map;
-import java.util.function.Consumer;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.ConverterNotFoundException;
+
+import java.util.*;
+import java.util.function.Consumer;
 
 @Slf4j
 @Builder
@@ -146,7 +136,9 @@ class FromDtoMapper<E> {
         if ( resolved == null ) {
             throw new SerializerException( "No attribute found for name: " + attribute.getName() );
         }
-        return resolved;
+        // The cached or resolved attribute does not know the case flag of this request
+        return resolved.ignoreCase() == attribute.getIgnoreCase() ? resolved
+                : resolved.ignoreCase( attribute.getIgnoreCase() );
     }
 
 }

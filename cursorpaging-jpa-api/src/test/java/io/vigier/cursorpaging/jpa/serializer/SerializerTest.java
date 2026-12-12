@@ -1,21 +1,10 @@
 package io.vigier.cursorpaging.jpa.serializer;
 
-import io.vigier.cursorpaging.jpa.Attribute;
-import io.vigier.cursorpaging.jpa.AttributeResolver;
-import io.vigier.cursorpaging.jpa.Filter;
-import io.vigier.cursorpaging.jpa.FilterRule;
-import io.vigier.cursorpaging.jpa.Filters;
-import io.vigier.cursorpaging.jpa.Order;
-import io.vigier.cursorpaging.jpa.PageRequest;
-import io.vigier.cursorpaging.jpa.QueryBuilder;
-import io.vigier.cursorpaging.jpa.EntitySegment;
-import io.vigier.cursorpaging.jpa.MapEntrySegment;
+import io.vigier.cursorpaging.jpa.*;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
+import io.vigier.cursorpaging.jpa.serializer.dto.Cursor;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.metamodel.SingularAttribute;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
 import lombok.Data;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -26,14 +15,16 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.convert.ConversionService;
 
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
 import static io.vigier.cursorpaging.jpa.Filters.attribute;
 import static io.vigier.cursorpaging.jpa.Position.create;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 @ExtendWith( MockitoExtension.class )
 class SerializerTest {
@@ -309,7 +300,8 @@ class SerializerTest {
     @Test
     void shouldLearnAttributesBySerializing() {
         final var request = createPageRequest();
-        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
         final var serializedRequest = serializer.toBase64( request );
         final var deserializedRequest = serializer.toPageRequest( serializedRequest );
         assertThat( deserializedRequest ).isEqualTo( request );
@@ -321,7 +313,8 @@ class SerializerTest {
         final var request = PageRequest.<TestEntity>create( b -> b.asc( TestEntity_.name )
                 .filter( Filters.or( Filters.attribute( color ).equalTo( "red" ),
                         Filters.attribute( color ).notEqualTo( "blue" ) ) ) );
-        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
 
         final var deserializedRequest = serializer.toPageRequest( serializer.toBase64( request ) );
 
@@ -343,7 +336,8 @@ class SerializerTest {
                 .greaterThan( Instant.parse( "2021-01-01T12:34:56.123456789Z" ) ) ).position(
                 create( p -> p.attribute( Attribute.of( TestEntity_.time ) ).order( Order.ASC )
                         .value( Instant.parse( positionTime ) ) ) ).firstPage( false ) );
-        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
         final var serializedRequest = serializer.toBase64( request );
         final var deserializedRequest = serializer.toPageRequest( serializedRequest );
 
@@ -391,7 +385,8 @@ class SerializerTest {
                 attribute( TestEntity_.id ).greaterThan( 1L ) //
         ) ) );
 
-        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
         final var serializedRequest = serializer.toBase64( request );
         final var deserializedRequest = serializer.toPageRequest( serializedRequest );
 
@@ -411,7 +406,8 @@ class SerializerTest {
                 attribute( TestEntity_.name ).notLike( "Name-%" ) //
         ) ) );
 
-        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {} );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
         final var serializedRequest = serializer.toBase64( request );
         final var deserializedRequest = serializer.toPageRequest( serializedRequest );
 
@@ -420,6 +416,73 @@ class SerializerTest {
                 f -> f instanceof final Filter ff && ff.operation() == FilterType.NOT_EQUAL_TO ) ).isPresent();
         assertThat( deserializedRequest.firstFilterWith(
                 f -> f instanceof final Filter ff && ff.operation() == FilterType.NOT_LIKE ) ).isPresent();
+    }
+
+    @Test
+    void shouldKeepIgnoreCaseWhenDeserializingWithAttributeResolver() {
+        final var sharedEncrypter = Encrypter.getInstance( "1234567890ABCDEFGHIJKlmnopqrst--" );
+        final var serializerA = RequestSerializer.create( TestEntity.class, b -> b.encrypter( sharedEncrypter ) );
+
+        final var request = PageRequest.<TestEntity>create( r -> r.asc( TestEntity_.id )
+                .filter( Filters.or( Filters.ignoreCase( TestEntity_.name ).like( "%abc%" ),
+                        attribute( TestEntity_.name ).equalTo( "Abc" ) ) ) );
+        final var serialized = serializerA.toBase64( request );
+
+        // Instance B has never seen the attributes, the resolver creates them without the case flag
+        final AttributeResolver resolver = name -> switch ( name ) {
+            case "id" -> Attribute.of( TestEntity_.id );
+            case "name" -> Attribute.of( TestEntity_.name );
+            default -> throw new IllegalArgumentException( "Unknown attribute: " + name );
+        };
+        final var serializerB = RequestSerializer.create( TestEntity.class,
+                b -> b.encrypter( sharedEncrypter ).attributeResolver( resolver ) );
+        final var deserialized = serializerB.toPageRequest( serialized );
+
+        assertThat( deserialized ).isEqualTo( request );
+        assertThat( deserialized.filters().attributes() ).extracting( Attribute::ignoreCase )
+                .containsExactlyInAnyOrder( true, false );
+    }
+
+    @Test
+    void shouldNotTakeIgnoreCaseFromCachedAttribute() {
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
+        // The first request puts the case-insensitive attribute into the cache
+        serializer.toBase64( PageRequest.<TestEntity>create( r -> r.asc( TestEntity_.id )
+                .filter( Filters.ignoreCase( TestEntity_.name ).equalTo( "abc" ) ) ) );
+        final var caseSensitive = PageRequest.<TestEntity>create( r -> r.asc( TestEntity_.id )
+                .filter( attribute( TestEntity_.name ).equalTo( "abc" ) ) );
+
+        final var deserialized = serializer.toPageRequest( serializer.toBase64( caseSensitive ) );
+
+        assertThat( deserialized ).isEqualTo( caseSensitive );
+        assertThat( deserialized.filters().attributes() ).singleElement()
+                .satisfies( a -> assertThat( a.ignoreCase() ).isFalse() );
+    }
+
+    @Test
+    void shouldDeserializeCursorsWithoutIgnoreCaseFlagAsCaseSensitive() {
+        // A cursor written before the flag existed has no ignore_case field
+        final var dto = Cursor.PageRequest.newBuilder()
+                .setPageSize( 5 )
+                .setFirstPage( true )
+                .addPositions( Cursor.Position.newBuilder()
+                        .setAttribute( Cursor.Attribute.newBuilder().setName( "id" ) ) )
+                .setFilters( Cursor.FilterList.newBuilder()
+                        .addFilters( Cursor.Filter.newBuilder()
+                                .setAttribute( Cursor.Attribute.newBuilder().setName( "name" ) )
+                                .addValues( Cursor.Value.newBuilder().setValue( "abc" ) ) ) )
+                .build();
+        final var encrypter = Encrypter.getInstance();
+        final var serializer = RequestSerializer.create( TestEntity.class,
+                b -> b.encrypter( encrypter )
+                        .use( Attribute.of( TestEntity_.id ) )
+                        .use( Attribute.of( TestEntity_.name ).withIgnoreCase() ) );
+
+        final var deserialized = serializer.toPageRequest( encrypter.encrypt( dto.toByteArray() ) );
+
+        assertThat( deserialized.filters().attributes() ).singleElement()
+                .satisfies( a -> assertThat( a.ignoreCase() ).isFalse() );
     }
 
     @Test
