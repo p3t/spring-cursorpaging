@@ -1,11 +1,16 @@
 # ADR: Conditions on the Same Element of a Collection in RSQL
 
-| Property   | Value                                         |
-|------------|-----------------------------------------------|
-| **Date**   | 2026-12-11                                    |
-| **Status** | Proposed                                      |
-| **Scope**  | `cursorpaging-jpa-rsql`, `cursorpaging-jpa`   |
-| **Related**| PR #311 (selector handlers and scopes), #318  |
+| Property     | Value                                           |
+|--------------|-------------------------------------------------|
+| **Date**     | 2026-12-14                                      |
+| **Status**   | Decided                                         |
+| **Scope**    | `cursorpaging-jpa-rsql`, `cursorpaging-jpa`     |
+| **Related**  | PR #311 (selector handlers and scopes), #318    |
+| **Decision** | Option E: named aliases for collection elements |
+
+> [!NOTE]
+> **Decision background:** Option E is the only option that provides all required capabilities
+> without significant drawbacks or limitations on the query statements that can be expressed.
 
 ## Context and Problem Statement
 
