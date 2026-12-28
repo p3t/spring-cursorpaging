@@ -222,7 +222,7 @@ registered prefixes).
 ### Option E — Element variables in the selector
 
 An element of a collection gets a variable in the attribute path, in brackets after the collection attribute. All
-comparisons with **the same variable** apply to **the same element**. Comparisons with different variables, or without an
+comparisons with **the same variable** apply to **the same element**. Comparisons with different variables, or without a
 variable, apply to different elements. This is the concept of a correlation variable in SQL / JPQL (`JOIN o.items i`).
 
 `items[]` (empty brackets) is a shortcut for one implicit variable per collection path: all `items[]` of an expression
