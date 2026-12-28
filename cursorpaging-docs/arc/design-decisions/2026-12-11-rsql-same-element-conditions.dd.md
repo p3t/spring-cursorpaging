@@ -1,16 +1,22 @@
 # ADR: Conditions on the Same Element of a Collection in RSQL
 
-| Property     | Value                                           |
-|--------------|-------------------------------------------------|
-| **Date**     | 2026-12-14                                      |
-| **Status**   | Decided                                         |
-| **Scope**    | `cursorpaging-jpa-rsql`, `cursorpaging-jpa`     |
-| **Related**  | PR #311 (selector handlers and scopes), #318    |
-| **Decision** | Option E: named aliases for collection elements |
+| Property     | Value                                               |
+|--------------|-----------------------------------------------------|
+| **Date**     | 2026-12-14                                          |
+| **Status**   | Decided                                             |
+| **Scope**    | `cursorpaging-jpa-rsql`, `cursorpaging-jpa`         |
+| **Related**  | PR #311 (selector handlers and scopes), #318        |
+| **Decision** | Option E: element variables for collection elements |
 
 > [!NOTE]
 > **Decision background:** Option E is the only option that provides all required capabilities
 > without significant drawbacks or limitations on the query statements that can be expressed.
+
+> [!NOTE]
+> **Terminology (2026-12-28):** this ADR was decided under the name *element alias*. It was renamed to
+> *element variable* during the implementation, because "alias" is reserved for user-defined selector aliases (a
+> selector mapped to an attribute or a predefined condition, e.g. `outdated==true`), and because `[a]` is a variable
+> bound by a quantifier (`EXISTS` / `[*]`).
 
 ## Context and Problem Statement
 
@@ -28,7 +34,8 @@ Every comparison creates its own join (`Attribute.path(…)` joins each segment 
 means "an item with SKU `A`, and an item (maybe a different one) with a quantity > 2":
 
 ```sql
-SELECT DISTINCT o FROM Order o
+SELECT DISTINCT o
+  FROM "Order" o
   LEFT JOIN o.items i1
   LEFT JOIN o.items i2
  WHERE i1.sku = 'A' AND i2.qty > 2
@@ -212,32 +219,32 @@ registered prefixes).
 * The allowlist and the value converter of the root factory do not apply to the scope; the scope factory needs its
   own configuration.
 
-### Option E — Element aliases in the selector
+### Option E — Element variables in the selector
 
-An element of a collection gets an alias in the attribute path, in brackets after the collection attribute. All
-comparisons with **the same alias** apply to **the same element**. Comparisons with different aliases, or without an
-alias, apply to different elements. This is the concept of a correlation variable in SQL / JPQL (`JOIN o.items i`).
+An element of a collection gets a variable in the attribute path, in brackets after the collection attribute. All
+comparisons with **the same variable** apply to **the same element**. Comparisons with different variables, or without an
+variable, apply to different elements. This is the concept of a correlation variable in SQL / JPQL (`JOIN o.items i`).
 
-`items[]` (empty brackets) is a shortcut for one implicit alias per collection path: all `items[]` of an expression
+`items[]` (empty brackets) is a shortcut for one implicit variable per collection path: all `items[]` of an expression
 refer to the same element, as if they were written `items[x]` with the same `x`, which is used nowhere else.
 
 ```
 items[].sku==A;items[].qty=gt=2                    # one item: A with qty > 2 (shortcut)
-items[a].sku==A;items[a].qty=gt=2                  # the same, with a named alias
+items[a].sku==A;items[a].qty=gt=2                  # the same, with a named variable
 items[a].sku==A;items[a].qty=gt=2;items[b].sku==B  # an item A with qty > 2, and another item B
-items[].sku==A;items[b].sku==B                     # shortcut and named alias combined: two items
-items.sku==A;items.qty=gt=2                        # no alias: unchanged, a separate join per comparison
-tags.name!=red                                     # no alias: NOT EXISTS (#318), unchanged
+items[].sku==A;items[b].sku==B                     # shortcut and named variable combined: two items
+items.sku==A;items.qty=gt=2                        # no variable: unchanged, a separate join per comparison
+tags.name!=red                                     # no variable: NOT EXISTS (#318), unchanged
 items[].sku==A;items[].qty!=3                      # one item A whose qty is not 3 (negation per element)
 orders[].status==OPEN;orders[].items[].sku==A      # nested: an open order with an item A
 ```
 
-The aliases are removed before the selector is resolved (`items[a].sku` → `items.sku`), so the allowlist
+The variables are removed before the selector is resolved (`items[a].sku` → `items.sku`), so the allowlist
 (`withAttributeResolver`), the value converter and the selector handlers apply unchanged.
 
-**Scope of an alias**: the alias is an existentially quantified variable over the elements of the collection. It is
-bound at the smallest subtree of the expression which contains all comparisons with the alias:
-`EXISTS ( element a : subtree )`. Direct operands of this subtree which do not use the alias are kept outside the
+**Scope of a variable**: the variable is an existentially quantified variable over the elements of the collection. It is
+bound at the smallest subtree of the expression which contains all comparisons with the variable:
+`EXISTS ( element a : subtree )`. Direct operands of this subtree which do not use the variable are kept outside the
 subquery, so that `items[].sku==A,status==OPEN` means `EXISTS(item A) OR status = OPEN`, and also matches an open
 order without items.
 
@@ -249,16 +256,16 @@ status==OPEN;items[].sku==A;items[].qty=gt=2
   ⇒  EXISTS ( item i : (i.sku = 'A' AND i.qty > 2) OR i.sku = 'B' )
 ```
 
-The alias of a nested collection is bound within the alias of its parent (`orders[o].items[i]`): the subquery of `i`
-is nested in the subquery of `o`. Aliases are scoped per collection path: `items[a]` and `tags[a]` are different
-aliases.
+The variable of a nested collection is bound within the variable of its parent (`orders[o].items[i]`): the subquery of `i`
+is nested in the subquery of `o`. Variables are scoped per collection path: `items[a]` and `tags[a]` are different
+variables.
 
-**Alias names**: an alias is a name (`[A-Za-z_][A-Za-z0-9_-]*`), empty (`[]`) or `*` (see below). **Numeric aliases
-are rejected** (`items[0]`, `items[1]`): brackets read like an index, and a numeric alias would suggest a position in
-the collection, which an alias does not address.
+**Variable names**: a variable is a name (`[A-Za-z_][A-Za-z0-9_-]*`), empty (`[]`) or `*` (see below). **Numeric variables
+are rejected** (`items[0]`, `items[1]`): brackets read like an index, and a numeric variable would suggest a position in
+the collection, which a variable does not address.
 
 **Collections of basic values**: for a collection of basic values (e.g. `@ElementCollection Set<String> tags`), the
-collection segment with an alias is the last segment and addresses the element value itself:
+collection segment with a variable is the last segment and addresses the element value itself:
 
 ```
 tags[]==red                                        # = tags==red: an element with the value red
@@ -266,19 +273,19 @@ tags[]=in=(red,blue)                               # = tags=in=(red,blue)
 tags[a]==red;tags[b]==blue                         # two elements: red and blue
 ```
 
-With a single positive comparison an alias makes no difference, so `tags[]==red` is equal to `tags==red`. A negated
+With a single positive comparison a variable makes no difference, so `tags[]==red` is equal to `tags==red`. A negated
 comparison follows the general rules: `tags[]!=red` means "an element which is not red" (negation per element), while
 `tags!=red` means "no element red" (`NOT EXISTS`, #318). For the latter, `Attribute.hasCollectionInPath()` must also
 consider a last segment which is a collection of basic values.
 
-**Alternative alias syntax**: `items#a.sku`, `items:a.sku` and `items@a.sku` parse with `rsql-parser` as well and
+**Alternative variable syntax**: `items#a.sku`, `items:a.sku` and `items@a.sku` parse with `rsql-parser` as well and
 were considered. Brackets are kept: they are the usual notation for an element of a collection (e.g. `items[*]` in
 JSONPath), and the forms without a name, `items[]` and `items[*]`, read naturally, whereas `items#.sku`, `items:.sku`
 or `items@.sku` do not.
 
 #### Possible extension: "every element" quantifier `items[*]`
 
-`[*]` is a reserved alias: the comparisons with `items[*]` must be fulfilled by **every** element of the collection.
+`[*]` is a reserved variable: the comparisons with `items[*]` must be fulfilled by **every** element of the collection.
 Like `[]`, all `items[*]` of an expression refer to the same (universally quantified) variable, and it is bound with
 the same scope rule:
 
@@ -302,7 +309,7 @@ The extension uses the same core support as `[]` (one join of the element in the
 * **Explicit** without new operators: the selector says which comparisons share an element.
 * **No quoting and no nesting limit** — unlike option A, nested collections need no nested quotes.
 * **Expressive** — same element, different elements, several elements with several conditions each, and negation per
-  element or "no such element" (#318, without alias) can be combined freely.
+  element or "no such element" (#318, without variable) can be combined freely.
 * **Short** — the `[]` shortcut covers the common case of a single element per collection.
 * **Boolean equivalence preserved** — parentheses, `;` and `,` keep their meaning; tools which rewrite RSQL do not
   change the meaning of an expression.
@@ -314,24 +321,24 @@ The extension uses the same core support as `[]` (one join of the element in the
 
 * **Non-standard selector syntax** — clients must know it. The selectors are syntactically valid RSQL, so generic
   tooling still parses them.
-* **Scope rule** — the binding at the smallest subtree is precise, but not obvious in every case: an alias-free
+* **Scope rule** — the binding at the smallest subtree is precise, but not obvious in every case: a variable-free
   comparison nested deeper in that subtree is evaluated inside the subquery, e.g. in
   `items[].sku==A;(items[].qty=gt=2,status==OPEN)` the condition `status==OPEN` applies only together with an item A.
   This is the logically correct reading, but must be documented.
-* The `[]` shortcut cannot express two different elements, each with several conditions; named aliases are needed
+* The `[]` shortcut cannot express two different elements, each with several conditions; named variables are needed
   for that.
 * An "every element" quantifier needs the `[*]` extension; an empty collection fulfills it, which must be
   documented.
-* Brackets look like an index (`items[0]`), hence the rejection of numeric aliases.
+* Brackets look like an index (`items[0]`), hence the rejection of numeric variables.
 
 ### Comparison
 
-| Driver                         | A: `=has=`        | B: parentheses | C: implicit AND | D: scopes        | E: aliases            |
+| Driver                         | A: `=has=`        | B: parentheses | C: implicit AND | D: scopes        | E: variables            |
 |--------------------------------|-------------------|----------------|-----------------|------------------|-----------------------|
 | No setup                       | ✅                | ✅             | ✅              | ❌               | ✅                    |
 | Same element                   | ✅                | ⚠️ not at top level | ✅         | ✅ (registered)   | ✅                    |
 | Different elements (AND)       | ✅                | ✅             | ❌              | ❌ (registered)   | ✅                    |
-| Several elements, several conditions each | ✅     | ⚠️             | ❌              | ❌               | ✅ (named aliases)    |
+| Several elements, several conditions each | ✅     | ⚠️             | ❌              | ❌               | ✅ (named variables)    |
 | Negation / "no such element"   | ✅ `=none=`       | ⚠️ needs rule  | ⚠️ ambiguous    | ⚠️ per element   | ✅ per element / #318 |
 | Boolean equivalence preserved  | ✅                | ❌             | ✅              | ✅               | ✅                    |
 | Backward compatible            | ✅                | ✅             | ❌              | ✅               | ✅                    |
@@ -342,7 +349,7 @@ The extension uses the same core support as `[]` (one join of the element in the
 
 ## Decision
 
-**Proposed: Option E — element aliases in the selector, with the `[]` shortcut.**
+**Proposed: Option E — element variables in the selector, with the `[]` shortcut.**
 
 It expresses every combination (same element, different elements, several elements with several conditions,
 negation per element or "no such element", nested collections) without quoting, without changing the meaning of
@@ -353,7 +360,7 @@ support (`anyMatch`, see below).
 
 For PR #311 this means: keep the **selector handlers** (`withSelector`), since they cover other cases (an OR over
 two paths, computed conditions, subqueries on unmapped relations). Remove **scopes** (`withScope`) before the PR is
-merged, since aliases cover their main use case without setup. They have not been released yet, so removing them is
+merged, since variables cover their main use case without setup. They have not been released yet, so removing them is
 not a breaking change. If a non-collection subquery is needed later, a selector handler can create it.
 
 ## Implementation Design
@@ -378,33 +385,33 @@ The subquery joins the collection **once**. The attributes of the nested filter 
 so all of them apply to the same element. `Filters.noneMatch( collection, filter )` is the negated form
 (`NOT EXISTS`), used by the `[*]` extension. This needs a `QueryBuilder` whose root is the join of the element (`From`
 instead of `Root`). A nested `anyMatch` creates a nested subquery. Comparisons of the nested filter on the root entity
-(alias-free operands inside the subtree) use the correlated root.
+(variable-free operands inside the subtree) use the correlated root.
 
 The filter must be serializable in the cursor (`cursorpaging-jpa-api` protobuf: a new filter list type with the
 collection attribute).
 
-### 2. RSQL: aliases (`cursorpaging-jpa-rsql`)
+### 2. RSQL: variables (`cursorpaging-jpa-rsql`)
 
-1. **Parse selectors**: split a selector into segments with an optional alias, `name` or `name[alias]` (alias:
-   `[A-Za-z_][A-Za-z0-9_-]*`, empty for the shortcut, `*` for the extension). Numeric aliases and brackets on a
+1. **Parse selectors**: split a selector into segments with an optional variable, `name` or `name[variable]` (variable:
+   `[A-Za-z_][A-Za-z0-9_-]*`, empty for the shortcut, `*` for the extension). Numeric variables and brackets on a
    segment which does not resolve to a collection are rejected with an `IllegalArgumentException`. A collection of
-   basic values with an alias as last segment addresses the element value (`tags[]==red`).
-2. **Alias keys**: an alias is identified by the collection path including the aliases of its parent collections,
-   e.g. `orders[o].items[i]`; the shortcut `items[]` is the alias with the empty name of the path `items`.
-3. **Binding**: a pre-pass over the AST finds, for each alias, the smallest subtree containing all its comparisons.
-   Nested aliases are bound inside the subtree of their parent alias.
-4. **Filter creation**: at the binding node, the direct operands which don't use the alias are created as usual;
+   basic values with a variable as last segment addresses the element value (`tags[]==red`).
+2. **Variable keys**: a variable is identified by the collection path including the variables of its parent collections,
+   e.g. `orders[o].items[i]`; the shortcut `items[]` is the variable with the empty name of the path `items`.
+3. **Binding**: a pre-pass over the AST finds, for each variable, the smallest subtree containing all its comparisons.
+   Nested variables are bound inside the subtree of their parent variable.
+4. **Filter creation**: at the binding node, the direct operands which don't use the variable are created as usual;
    the other operands are combined (with the node's AND / OR) and wrapped into `Filters.anyMatch( collection, … )`
    with the attributes relative to the element. For `[*]` the combined operands are negated and wrapped into
    `Filters.noneMatch( collection, … )`.
-5. **Resolution**: the aliases are removed before a selector is resolved (`items[a].sku` → `items.sku`), so the
+5. **Resolution**: the variables are removed before a selector is resolved (`items[a].sku` → `items.sku`), so the
    allowlist, the value converter and the selector handlers are applied to the plain selector. A selector handler
-   for a selector with an alias is an error (its filter cannot be made relative to the element).
+   for a selector with a variable is an error (its filter cannot be made relative to the element).
 
 ### 3. Documentation
 
 `rsql.md`: a section "Conditions on the same element" with the table from the problem statement, the `[]` shortcut,
-named aliases and the scope rule with examples.
+named variables and the scope rule with examples.
 
 ## Consequences
 
@@ -418,15 +425,16 @@ named aliases and the scope rule with examples.
 ### Negative
 
 * A non-standard selector syntax, which clients have to learn.
-* The scope rule of an alias must be documented with examples.
+* The scope rule of a variable must be documented with examples.
 * A new filter type in the cursor serialization.
-* The RSQL visitor needs a pre-pass over the expression (alias binding) in addition to the per-node translation.
+* The RSQL visitor needs a pre-pass over the expression (variable binding) in addition to the per-node translation.
 
 ### Neutral
 
-* The default for several comparisons on the same collection without alias stays "different elements"; the
-  `NOT EXISTS` semantics of #318 for a single negated comparison without alias stay unchanged.
+* The default for several comparisons on the same collection without variable stays "different elements"; the
+  `NOT EXISTS` semantics of #318 for a single negated comparison without variable stay unchanged.
 
 ## Open Questions
 
-* Should `[*]` be part of the first implementation, or added when there is a use case?
+* ~~Should `[*]` be part of the first implementation, or added when there is a use case?~~ Answered: `[*]` is part
+  of the first implementation (`Filters.allMatch`).

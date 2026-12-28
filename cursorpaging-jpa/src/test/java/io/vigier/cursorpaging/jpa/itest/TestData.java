@@ -1,26 +1,16 @@
 package io.vigier.cursorpaging.jpa.itest;
 
-import io.vigier.cursorpaging.jpa.itest.model.AccessEntry;
-import io.vigier.cursorpaging.jpa.itest.model.AuditInfo;
-import io.vigier.cursorpaging.jpa.itest.model.DataRecord;
-import io.vigier.cursorpaging.jpa.itest.model.SecurityClass;
-import io.vigier.cursorpaging.jpa.itest.model.Status;
-import io.vigier.cursorpaging.jpa.itest.model.Tag;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.HashMap;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import io.vigier.cursorpaging.jpa.itest.model.*;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import static io.vigier.cursorpaging.jpa.itest.model.AccessEntry.Action.READ;
 import static io.vigier.cursorpaging.jpa.itest.model.AccessEntry.Action.WRITE;
@@ -39,6 +29,8 @@ public class TestData {
     public static final String LABEL_COLOR = "color";
     public static final String LABEL_SIZE = "size";
     public static final String[] LABEL_COLORS = { "red", "green", "blue" };
+    public static final String[] SKUS = { "A", "B", "C" };
+    public static final String[] KEYWORDS = { "k0", "k1", "k2", "k3" };
     public static final String TAG_RED = "red";
     public static final String TAG_BLUE = "blue";
     public static final String[] TAGS = { TAG_RED, "green", TAG_BLUE, "yellow", "black", "white", "orange", "purple",
@@ -151,7 +143,9 @@ public class TestData {
                     .auditInfo( AuditInfo.create( created, created.plus( 10, ChronoUnit.MINUTES ) ) )
                     .status( nextStatus( i ) )
                     .tags( someTags( i ) )
-                    .labels( someLabels( i ) );
+                    .labels( someLabels( i ) )
+                    .items( someItems( i ) )
+                    .keywords( someKeywords( i ) );
             consumer.accept( builder );
             records.add( builder.build() );
         }
@@ -171,6 +165,27 @@ public class TestData {
         return labels;
     }
 
+    /**
+     * Every 7th record has no items, the others two items with a SKU of {@link #SKUS} and a quantity 0..4.
+     */
+    private static Set<LineItem> someItems( final int i ) {
+        if ( i % 7 == 0 ) {
+            return new HashSet<>();
+        }
+        return new HashSet<>( Set.of( new LineItem( SKUS[i % SKUS.length], i % 5 ),
+                new LineItem( SKUS[( i + 1 ) % SKUS.length], ( i + 2 ) % 5 ) ) );
+    }
+
+    /**
+     * Every 5th record has no keywords, the others two of {@link #KEYWORDS}.
+     */
+    private static Set<String> someKeywords( final int i ) {
+        if ( i % 5 == 0 ) {
+            return new HashSet<>();
+        }
+        return new HashSet<>( Set.of( KEYWORDS[i % KEYWORDS.length], KEYWORDS[( i + 1 ) % KEYWORDS.length] ) );
+    }
+
     public static TestData create( final Consumer<TestDataBuilder> consumer ) {
         final var builder = TestData.builder();
         consumer.accept( builder );
@@ -182,13 +197,9 @@ public class TestData {
     }
 
     public TestData generateRecords( final int count ) {
-        return generateRecords( count, b -> {
+        return generateRecords( count, _ -> {
             // no-op, just to use the method signature
         } );
-    }
-
-    public TestData generateRecords( final Consumer<DataRecord.DataRecordBuilder> consumer ) {
-        return generateRecords( recordCount, consumer );
     }
 
     private Set<Tag> someTags( final int i ) {

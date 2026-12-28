@@ -6,6 +6,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AttributeTest {
 
@@ -52,6 +53,38 @@ class AttributeTest {
     void shouldNotHaveCollectionInPathForCollectionAsLastSegment() {
         assertThat( Attribute.of( "owner", Tag.class, "tags", Set.class )
                 .hasCollectionInPath() ).isFalse();
+    }
+
+    @Test
+    void shouldHaveCollectionInPathForCollectionOfBasicValuesAsLastSegment() {
+        assertThat( Attribute.of( CollectionElementSegment.of( "keywords", String.class ) )
+                .hasCollectionInPath() ).isTrue();
+        assertThat( Attribute.element( String.class )
+                .hasCollectionInPath() ).isFalse();
+    }
+
+    @Test
+    void shouldAppendRelativeAttribute() {
+        final var items = Attribute.of( EntitySegment.of( "items", Set.class ) );
+        final var tags = Attribute.of( CollectionElementSegment.of( "tags", String.class ) );
+
+        final var sku = items.append( Attribute.of( "sku", String.class ).withIgnoreCase() );
+        assertThat( sku.name() ).isEqualTo( "items.sku" );
+        assertThat( sku.ignoreCase() ).isTrue();
+        assertThat( items.append( tags ).append( Attribute.element( String.class ) ) ).isEqualTo(
+                items.append( tags ) );
+    }
+
+    @Test
+    void shouldCreateSubPath() {
+        final var sku = Attribute.of( "items", Set.class, "sku", String.class ).withIgnoreCase();
+        final var keywords = Attribute.of( CollectionElementSegment.of( "keywords", String.class ) );
+
+        assertThat( sku.subPath( 1 ) ).isEqualTo( Attribute.of( "sku", String.class ).withIgnoreCase() );
+        assertThat( keywords.subPath( 1 ) ).isEqualTo( Attribute.element( String.class ) );
+        assertThat( keywords.subPath( 1 ).isElement() ).isTrue();
+        assertThat( keywords.subPath( 1 ).name() ).isEmpty();
+        assertThatThrownBy( () -> sku.subPath( 2 ) ).isInstanceOf( IllegalArgumentException.class );
     }
 
     @Test

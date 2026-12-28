@@ -1,7 +1,10 @@
 package io.vigier.cursorpaging.jpa;
 
 import io.vigier.cursorpaging.jpa.filter.AndFilter;
+import io.vigier.cursorpaging.jpa.filter.ElementFilter;
 import io.vigier.cursorpaging.jpa.filter.OrFilter;
+import io.vigier.cursorpaging.jpa.filter.OuterFilter;
+import io.vigier.cursorpaging.jpa.filter.Quantifier;
 import jakarta.persistence.metamodel.SingularAttribute;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -363,6 +366,100 @@ public final class Filters {
      */
     public static AndFilter and( final List<QueryElement> filters ) {
         return AndFilter.of( filters );
+    }
+
+    /**
+     * Creates a filter which matches the entities with at least one element of the collection which fulfills the
+     * filter. The collection is joined once, so all conditions of the filter apply to the <b>same</b> element:
+     * <pre>{@code
+     * Filters.anyMatch( Attribute.of( Order_.items ), Filters.and(
+     *         Filters.attribute( Item_.sku ).equalTo( "A" ),
+     *         Filters.attribute( Item_.qty ).greaterThan( 2 ) ) );
+     * }</pre>
+     * The attributes of the filter are relative to the element. For a collection of basic values, the element itself
+     * is addressed with {@link Attribute#element(Class)}. Use {@link #outer(int, QueryElement)} for conditions on the
+     * root entity within the filter.
+     *
+     * @param collection the path to the collection (relative to the enclosing element, if nested)
+     * @param filter     the filter for the element
+     * @return the element filter
+     */
+    public static ElementFilter anyMatch( final Attribute collection, final QueryElement filter ) {
+        return ElementFilter.of( collection, Quantifier.ANY, filter );
+    }
+
+    /**
+     * Same as {@link #anyMatch(Attribute, QueryElement)} with the collection given as path of the JPA metamodel.
+     *
+     * @param collection the path to the collection
+     * @param filter     the filter for the element
+     * @return the element filter
+     */
+    public static ElementFilter anyMatch( final jakarta.persistence.metamodel.Attribute<?, ?> collection,
+            final QueryElement filter ) {
+        return anyMatch( Attribute.of( collection ), filter );
+    }
+
+    /**
+     * Creates a filter which matches the entities without an element of the collection which fulfills the filter,
+     * including entities with an empty collection (negation of {@link #anyMatch(Attribute, QueryElement)}).
+     *
+     * @param collection the path to the collection (relative to the enclosing element, if nested)
+     * @param filter     the filter for the element
+     * @return the element filter
+     */
+    public static ElementFilter noneMatch( final Attribute collection, final QueryElement filter ) {
+        return ElementFilter.of( collection, Quantifier.NONE, filter );
+    }
+
+    /**
+     * Same as {@link #noneMatch(Attribute, QueryElement)} with the collection given as path of the JPA metamodel.
+     *
+     * @param collection the path to the collection
+     * @param filter     the filter for the element
+     * @return the element filter
+     */
+    public static ElementFilter noneMatch( final jakarta.persistence.metamodel.Attribute<?, ?> collection,
+            final QueryElement filter ) {
+        return noneMatch( Attribute.of( collection ), filter );
+    }
+
+    /**
+     * Creates a filter which matches the entities whose elements of the collection <b>all</b> fulfill the filter. As
+     * in predicate logic, entities with an empty collection match.
+     *
+     * @param collection the path to the collection (relative to the enclosing element, if nested)
+     * @param filter     the filter for the element
+     * @return the element filter
+     */
+    public static ElementFilter allMatch( final Attribute collection, final QueryElement filter ) {
+        return ElementFilter.of( collection, Quantifier.ALL, filter );
+    }
+
+    /**
+     * Same as {@link #allMatch(Attribute, QueryElement)} with the collection given as path of the JPA metamodel.
+     *
+     * @param collection the path to the collection
+     * @param filter     the filter for the element
+     * @return the element filter
+     */
+    public static ElementFilter allMatch( final jakarta.persistence.metamodel.Attribute<?, ?> collection,
+            final QueryElement filter ) {
+        return allMatch( Attribute.of( collection ), filter );
+    }
+
+    /**
+     * Evaluates the filter against an enclosing scope of an element filter. The levels are counted on the stack of the
+     * enclosing element filters (starting with the root entity) from the innermost one: 1 is the scope below the
+     * innermost element filter, 2 the one below, etc. An {@code outer} within an {@code outer} counts from the
+     * innermost scope as well.
+     *
+     * @param levels the number of scopes to go up
+     * @param filter the filter, relative to the enclosing scope
+     * @return the filter
+     */
+    public static OuterFilter outer( final int levels, final QueryElement filter ) {
+        return OuterFilter.of( levels, filter );
     }
 
     /**
