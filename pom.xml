@@ -45,7 +45,7 @@
     <protobuf.version>4.35.1</protobuf.version>
     <hibernate.version>7.4.18.Final</hibernate.version>
     <hibernate-annotations.version>7.0.3.Final</hibernate-annotations.version>
-    <springboot.version>4.2.0</springboot.version>
+    <springboot.version>4.2.1</springboot.version>
     <lombok.version>1.18.48</lombok.version>
     <mockito.version>5.25.0</mockito.version>
     <byte-buddy.version>1.18.17</byte-buddy.version>
