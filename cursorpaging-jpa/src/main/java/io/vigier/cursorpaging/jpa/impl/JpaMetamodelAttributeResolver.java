@@ -3,6 +3,7 @@ package io.vigier.cursorpaging.jpa.impl;
 import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.AttributeResolver;
 import io.vigier.cursorpaging.jpa.AttributeSegment;
+import io.vigier.cursorpaging.jpa.CollectionElementSegment;
 import io.vigier.cursorpaging.jpa.EntitySegment;
 import io.vigier.cursorpaging.jpa.MapEntrySegment;
 import jakarta.persistence.metamodel.ManagedType;
@@ -24,7 +25,9 @@ import java.util.List;
  * addresses the value of the entry with key {@code "color"} of the map attribute {@code labels}.
  * <p>
  * The segments after another collection attribute address an attribute of its elements, e.g. {@code "tags.name"}
- * addresses the name of the elements of the collection {@code tags}.
+ * addresses the name of the elements of the collection {@code tags}. A collection of basic values (e.g. an
+ * {@code @ElementCollection Set<String> keywords}) is resolved to a {@link CollectionElementSegment}, which addresses
+ * the values of the elements.
  * <p>
  * Example:
  * <pre>{@code
@@ -76,6 +79,15 @@ public class JpaMetamodelAttributeResolver implements AttributeResolver {
                 path.add( toMapEntry( mapAttribute, segments, i + 1 ) );
                 break;
             }
+            if ( isBasicCollection( jpaAttribute ) ) {
+                if ( i < segments.length - 1 ) {
+                    throw new IllegalArgumentException(
+                            "Collection %s has basic values, it cannot be followed by %s".formatted(
+                                    jpaAttribute.getName(), segments[i + 1] ) );
+                }
+                path.add( CollectionElementSegment.of( jpaAttribute.getName(), targetType( jpaAttribute ) ) );
+                break;
+            }
             path.add( EntitySegment.of( jpaAttribute ) );
 
             if ( i < segments.length - 1 ) {
@@ -83,6 +95,15 @@ public class JpaMetamodelAttributeResolver implements AttributeResolver {
             }
         }
         return Attribute.of( path.toArray( AttributeSegment[]::new ) );
+    }
+
+    /**
+     * A collection (not a map) of basic values, e.g. an {@code @ElementCollection Set<String>}.
+     */
+    private static boolean isBasicCollection( final jakarta.persistence.metamodel.Attribute<?, ?> attribute ) {
+        return attribute instanceof final PluralAttribute<?, ?, ?> plural && !( attribute instanceof MapAttribute )
+                && plural.getElementType() != null
+                && plural.getElementType().getPersistenceType() == Type.PersistenceType.BASIC;
     }
 
     /**

@@ -86,6 +86,19 @@ public class DataRecord {
     @Builder.Default
     private Map<String, String> labels = new HashMap<>();
 
+    @ElementCollection( fetch = FetchType.EAGER )
+    @CollectionTable( name = "datarecord_item", joinColumns = @JoinColumn( name = "datarecord_id" ) )
+    @OnDelete( action = OnDeleteAction.CASCADE )
+    @Builder.Default
+    private Set<LineItem> items = new HashSet<>();
+
+    @ElementCollection( fetch = FetchType.EAGER )
+    @CollectionTable( name = "datarecord_keyword", joinColumns = @JoinColumn( name = "datarecord_id" ) )
+    @Column( name = "keyword" )
+    @OnDelete( action = OnDeleteAction.CASCADE )
+    @Builder.Default
+    private Set<String> keywords = new HashSet<>();
+
     @Column( name = "status" )
     @Enumerated( EnumType.STRING )
     @Builder.Default

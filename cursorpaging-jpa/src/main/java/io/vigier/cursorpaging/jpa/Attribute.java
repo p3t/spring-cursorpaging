@@ -1,8 +1,14 @@
 package io.vigier.cursorpaging.jpa;
 
 import jakarta.annotation.Nullable;
-import jakarta.persistence.criteria.*;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.metamodel.MapAttribute;
+import jakarta.persistence.metamodel.PluralAttribute;
 import jakarta.persistence.metamodel.SingularAttribute;
+import jakarta.persistence.metamodel.Type;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.RequiredArgsConstructor;
@@ -12,6 +18,7 @@ import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.core.convert.support.DefaultConversionService;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -71,7 +78,20 @@ public class Attribute {
      *         attributes
      */
     public static Attribute of(final jakarta.persistence.metamodel.Attribute<?, ?>... path) {
-        return new Attribute(Arrays.stream(path).<AttributeSegment>map(EntitySegment::of).toList());
+        return new Attribute( Arrays.stream( path ).map( Attribute::segmentOf ).toList() );
+    }
+
+    /**
+     * A collection of basic values (not a map) becomes a {@link CollectionElementSegment}, all other attributes an
+     * {@link EntitySegment}.
+     */
+    private static AttributeSegment segmentOf( final jakarta.persistence.metamodel.Attribute<?, ?> attribute ) {
+        if ( attribute instanceof final PluralAttribute<?, ?, ?> plural && !(attribute instanceof MapAttribute)
+                && plural.getElementType() != null
+                && plural.getElementType().getPersistenceType() == Type.PersistenceType.BASIC ) {
+            return CollectionElementSegment.of( attribute.getName(), plural.getElementType().getJavaType() );
+        }
+        return EntitySegment.of( attribute );
     }
 
     /**
@@ -144,7 +164,8 @@ public class Attribute {
      * @return The attribute-path pointing the property of an entity
      */
     public String name() {
-        return String.join(".", attributes.stream().map(AttributeSegment::pathName).toList());
+        return String.join( ".",
+                attributes.stream().map( AttributeSegment::pathName ).filter( name -> !name.isEmpty() ).toList() );
     }
 
     /**
@@ -154,13 +175,13 @@ public class Attribute {
      * {@code LEFT JOIN ... ON KEY(map) = :mapKey} and the value of the entry is returned. So each condition matches
      * at most one map entry per entity and a missing entry evaluates to {@code null}.
      *
-     * @param root The root of the entity
+     * @param root The root of the entity, or the join of a collection element (see
+     *             {@link Filters#anyMatch(Attribute, QueryElement)})
      * @param cb   The criteria builder, used e.g. for the join condition of a map entry
-     * @param <E>  Entity type
      * @param <V>  Value type
      * @return The path-expression to the attribute
      */
-    public <E, V extends Comparable<? super V>> Expression<V> path(final Root<E> root, final CriteriaBuilder cb) {
+    public <V extends Comparable<? super V>> Expression<V> path( final From<?, ?> root, final CriteriaBuilder cb ) {
         log.trace("Generating path for attribute {} on root {}", this, root);
         From<?, ?> from = root;
         for (final var a : attributes.subList(0, attributes.size() - 1)) {
@@ -171,14 +192,80 @@ public class Attribute {
 
     /**
      * Check if the path of this attribute traverses a collection, i.e. if a segment except the last one
-     * {@linkplain AttributeSegment#isCollection() is a collection} (e.g. {@code tags} of {@code tags.name}). Such an
-     * attribute can have several values per entity.
+     * {@linkplain AttributeSegment#isCollection() is a collection} (e.g. {@code tags} of {@code tags.name}), or if the
+     * last segment is a {@linkplain CollectionElementSegment collection of basic values} (e.g. {@code keywords}). Such
+     * an attribute can have several values per entity.
      *
      * @return {@code true} if the attribute path traverses a collection
      */
     public boolean hasCollectionInPath() {
-        return attributes.subList( 0, attributes.size() - 1 ).stream()
-                .anyMatch( AttributeSegment::isCollection );
+        return attributes.getLast() instanceof CollectionElementSegment
+                || attributes.subList( 0, attributes.size() - 1 ).stream().anyMatch( AttributeSegment::isCollection );
+    }
+
+    /**
+     * Creates an attribute which addresses the element of a collection of basic values itself, to be used within an
+     * element filter on such a collection (see {@link Filters#anyMatch(Attribute, QueryElement)}).
+     *
+     * @param type the type of the elements
+     * @return the attribute
+     */
+    public static Attribute element( final Class<?> type ) {
+        return new Attribute( List.of( ElementValueSegment.of( type ) ) );
+    }
+
+    /**
+     * Check if this attribute addresses the element of a collection of basic values itself (see
+     * {@link #element(Class)}).
+     *
+     * @return {@code true} if the attribute addresses the element value
+     */
+    public boolean isElement() {
+        return attributes.size() == 1 && attributes.getFirst() instanceof ElementValueSegment;
+    }
+
+    /**
+     * Get the number of segments of this attribute path.
+     *
+     * @return the number of segments
+     */
+    public int size() {
+        return attributes.size();
+    }
+
+    /**
+     * Creates the attribute with the segments of this attribute followed by those of the given one, e.g. {@code tags}
+     * and {@code name} gives {@code tags.name}. The element value of a collection of basic values
+     * ({@link #element(Class)}) adds no segment. The ignore-case flag is taken from the given attribute.
+     *
+     * @param relative the attribute which is relative to the value of this attribute
+     * @return the combined attribute
+     */
+    public Attribute append( final Attribute relative ) {
+        final List<AttributeSegment> segments = new ArrayList<>( attributes );
+        relative.attributes.stream().filter( a -> !(a instanceof ElementValueSegment) ).forEach( segments::add );
+        return new Attribute( List.copyOf( segments ), relative.ignoreCase );
+    }
+
+    /**
+     * Creates the attribute which is relative to the first {@code fromSegment} segments of this attribute, e.g.
+     * {@code name} for {@code tags.name} and 1. If no segment remains, and the last segment is a collection of basic
+     * values, the result is the {@linkplain #element(Class) element value}. The ignore-case flag is kept.
+     *
+     * @param fromSegment the number of segments to remove
+     * @return the relative attribute
+     * @throws IllegalArgumentException if no segment remains and the last one is no collection of basic values
+     */
+    public Attribute subPath( final int fromSegment ) {
+        if ( fromSegment == attributes.size() ) {
+            if ( !(attributes.getLast() instanceof CollectionElementSegment) ) {
+                throw new IllegalArgumentException(
+                        "Attribute %s does not address the element of a collection of basic values".formatted(
+                                name() ) );
+            }
+            return new Attribute( List.of( ElementValueSegment.of( type() ) ), ignoreCase );
+        }
+        return new Attribute( List.copyOf( attributes.subList( fromSegment, attributes.size() ) ), ignoreCase );
     }
 
     /**

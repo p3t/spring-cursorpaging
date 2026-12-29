@@ -4,10 +4,14 @@ import io.vigier.cursorpaging.jpa.Attribute;
 import io.vigier.cursorpaging.jpa.Filter;
 import io.vigier.cursorpaging.jpa.FilterRule;
 import io.vigier.cursorpaging.jpa.PageRequest;
+import io.vigier.cursorpaging.jpa.QueryElement;
 import io.vigier.cursorpaging.jpa.filter.AndFilter;
+import io.vigier.cursorpaging.jpa.filter.ElementFilter;
 import io.vigier.cursorpaging.jpa.filter.FilterList;
 import io.vigier.cursorpaging.jpa.filter.FilterType;
 import io.vigier.cursorpaging.jpa.filter.OrFilter;
+import io.vigier.cursorpaging.jpa.filter.OuterFilter;
+import io.vigier.cursorpaging.jpa.filter.Quantifier;
 import io.vigier.cursorpaging.jpa.serializer.dto.Cursor;
 import io.vigier.cursorpaging.jpa.serializer.dto.Cursor.FilterList.FilterListType;
 import io.vigier.cursorpaging.jpa.serializer.dto.Cursor.Rule.Parameter;
@@ -77,26 +81,58 @@ class ToDtoMapper<E> {
     private Cursor.FilterList toDto( final FilterList list ) {
         final Cursor.FilterList.Builder b = Cursor.FilterList.newBuilder()
                 .setType( typeOf( list ) );
-        list.forEach( f -> {
-            if ( f instanceof final Filter ff ) {
-                b.addFilters( Cursor.Filter.newBuilder()
-                        .setAttribute( attributeOf( ff.attribute() ) )
-                        .addAllValues( ff.values()
-                                .stream()
-                                .map( this::valueOf )
-                                .toList() )
-                        .setType( typeOf( ff ) )
-                        .build() );
-            } else if ( f instanceof final FilterList fl ) {
-                b.addFilterLists( toDto( fl ) );
-            } else if ( f instanceof final FilterRule fr ) {
-                b.addRules( Cursor.Rule.newBuilder()
-                        .setName( fr.name() )
-                        .addAllParameters( toDtoParameters( fr ) )
-                        .build() );
-            }
-        } );
+        list.forEach( f -> addTo( b, f ) );
         return b.build();
+    }
+
+    /**
+     * A query element which is not a list is serialized as a list with AND semantic which only contains the element.
+     */
+    private Cursor.FilterList toDtoList( final QueryElement element ) {
+        if ( element instanceof final FilterList fl ) {
+            return toDto( fl );
+        }
+        final Cursor.FilterList.Builder b = Cursor.FilterList.newBuilder()
+                .setType( FilterListType.AND );
+        addTo( b, element );
+        return b.build();
+    }
+
+    private void addTo( final Cursor.FilterList.Builder b, final QueryElement f ) {
+        switch ( f ) {
+            case final Filter ff -> b.addFilters( Cursor.Filter.newBuilder()
+                    .setAttribute( attributeOf( ff.attribute() ) )
+                    .addAllValues( ff.values()
+                            .stream()
+                            .map( this::valueOf )
+                            .toList() )
+                    .setType( typeOf( ff ) )
+                    .build() );
+            case final FilterList fl -> b.addFilterLists( toDto( fl ) );
+            case final FilterRule fr -> b.addRules( Cursor.Rule.newBuilder()
+                    .setName( fr.name() )
+                    .addAllParameters( toDtoParameters( fr ) )
+                    .build() );
+            case final ElementFilter ef -> b.addElementFilters( Cursor.ElementFilter.newBuilder()
+                    .setCollection( attributeOf( ef.collection() ) )
+                    .setQuantifier( quantifierOf( ef.quantifier() ) )
+                    .setFilter( toDtoList( ef.filter() ) )
+                    .build() );
+            case final OuterFilter of -> b.addFilterLists( toDtoList( of.filter() ).toBuilder()
+                    .setOuter( of.levels() )
+                    .build() );
+            default -> {
+                // other query elements are not serialized
+            }
+        }
+    }
+
+    private static Cursor.ElementFilter.Quantifier quantifierOf( final Quantifier quantifier ) {
+        return switch ( quantifier ) {
+            case ANY -> Cursor.ElementFilter.Quantifier.ANY;
+            case NONE -> Cursor.ElementFilter.Quantifier.NONE;
+            case ALL -> Cursor.ElementFilter.Quantifier.ALL;
+        };
     }
 
     Cursor.FilterType typeOf( final Filter f ) {

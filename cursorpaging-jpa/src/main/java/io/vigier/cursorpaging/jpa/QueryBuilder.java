@@ -1,8 +1,10 @@
 package io.vigier.cursorpaging.jpa;
 
+import io.vigier.cursorpaging.jpa.filter.Quantifier;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import java.util.Collection;
@@ -44,6 +46,78 @@ public interface QueryBuilder {
      * @return the root
      */
     <E> Root<E> root();
+
+    /**
+     * The base the attributes are resolved against: the root of the query, or within an element filter (see
+     * {@link #anyElementMatch(Attribute, Function)}) the join of the collection element.
+     *
+     * @return the current base
+     */
+    default From<?, ?> from() {
+        return root();
+    }
+
+    /**
+     * Creates a predicate which matches if <b>at least one</b> element of the collection fulfills the condition (see
+     * {@link Quantifier#ANY}): the collection is joined <b>once</b> in a correlated subquery, and the condition is
+     * created with a query builder whose {@linkplain #from() base} is the join of the element. So all attributes of
+     * the condition apply to the same element.
+     * <p>
+     * SQL (example): {@code EXISTS (SELECT 1 FROM <correlated root> JOIN items i WHERE i.sku = 'A' AND i.qty > 2)}
+     *
+     * @param collection the path to the collection, relative to the current {@linkplain #from() base}
+     * @param condition  creates the condition with the given query builder (relative to the element)
+     * @return the created predicate
+     */
+    default Predicate anyElementMatch( final Attribute collection, final Function<QueryBuilder, Predicate> condition ) {
+        throw new UnsupportedOperationException( "Element filters are not supported by " + getClass().getName() );
+    }
+
+    /**
+     * Creates a predicate which matches if <b>no</b> element of the collection fulfills the condition (see
+     * {@link Quantifier#NONE}), also for an empty collection. The condition applies to the same element, as for
+     * {@link #anyElementMatch(Attribute, Function)}.
+     * <p>
+     * SQL (example): {@code NOT EXISTS (SELECT 1 FROM <correlated root> JOIN items i WHERE i.sku = 'A')}
+     *
+     * @param collection the path to the collection, relative to the current {@linkplain #from() base}
+     * @param condition  creates the condition with the given query builder (relative to the element)
+     * @return the created predicate
+     */
+    default Predicate noneElementMatch( final Attribute collection, final Function<QueryBuilder, Predicate> condition ) {
+        throw new UnsupportedOperationException( "Element filters are not supported by " + getClass().getName() );
+    }
+
+    /**
+     * Creates a predicate which matches if <b>every</b> element of the collection fulfills the condition (see
+     * {@link Quantifier#ALL}), also for an empty collection. The condition applies to the same element, as for
+     * {@link #anyElementMatch(Attribute, Function)}.
+     * <p>
+     * SQL (example): {@code NOT EXISTS (SELECT 1 FROM <correlated root> JOIN items i WHERE NOT (i.qty > 0))}
+     *
+     * @param collection the path to the collection, relative to the current {@linkplain #from() base}
+     * @param condition  creates the condition with the given query builder (relative to the element)
+     * @return the created predicate
+     */
+    default Predicate allElementMatch( final Attribute collection, final Function<QueryBuilder, Predicate> condition ) {
+        throw new UnsupportedOperationException( "Element filters are not supported by " + getClass().getName() );
+    }
+
+    /**
+     * Get a query builder whose {@linkplain #from() base} is an enclosing scope. Each element filter adds a scope to a
+     * stack which starts with the root entity; the levels are counted on this stack from the innermost scope (also
+     * within an {@code outer} scope): 1 is the scope below the innermost element filter, 2 the one below, etc.
+     *
+     * @param levels the number of scopes to go up
+     * @return the query builder for the enclosing scope
+     * @throws IllegalArgumentException if there is no such scope
+     */
+    default QueryBuilder outer( final int levels ) {
+        if ( levels == 0 ) {
+            return this;
+        }
+        throw new IllegalArgumentException( "No enclosing scope " + levels + " levels up" );
+    }
 
     /**
      * Low level access to the entity manager

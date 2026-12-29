@@ -1,19 +1,11 @@
 package io.vigier.cursorpaging.jpa.serializer;
 
 
-import io.vigier.cursorpaging.jpa.Attribute;
-import io.vigier.cursorpaging.jpa.AttributeResolver;
-import io.vigier.cursorpaging.jpa.FilterRule;
-import io.vigier.cursorpaging.jpa.PageRequest;
-import io.vigier.cursorpaging.jpa.QueryElement;
+import io.vigier.cursorpaging.jpa.*;
+import io.vigier.cursorpaging.jpa.filter.ElementFilter;
 import io.vigier.cursorpaging.jpa.filter.FilterList;
+import io.vigier.cursorpaging.jpa.filter.OuterFilter;
 import io.vigier.cursorpaging.jpa.serializer.dto.Cursor;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
-import java.util.function.Function;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.SneakyThrows;
@@ -21,6 +13,13 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.data.convert.Jsr310Converters;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 @Builder
 public class RequestSerializer<E> {
@@ -69,6 +68,7 @@ public class RequestSerializer<E> {
             return this;
         }
 
+        @SuppressWarnings( { "UnusedReturnValue" } )
         public RequestSerializerBuilder<E> filterRuleFactory( final String name, final RuleFactory factory ) {
             if ( this.filterRuleFactories$value == null ) {
                 this.filterRuleFactories$value = new HashMap<>();
@@ -118,6 +118,8 @@ public class RequestSerializer<E> {
                             "No factory registered for filter rule with name: " + fr.name() + " (" + fr.getClass()
                                     .getName() + ")" );
             case final FilterList fl -> fl.forEach( this::verifyFilterRuleFactories );
+            case final ElementFilter ef -> verifyFilterRuleFactories( ef.filter() );
+            case final OuterFilter of -> verifyFilterRuleFactories( of.filter() );
             default -> {
                 // nothing to do
             }
