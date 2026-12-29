@@ -72,6 +72,34 @@ class ElementFilterSerializerTest {
                 allMatch( KEYWORDS, attribute( ELEMENT ).notEqualTo( "k1" ) ) );
     }
 
+    /**
+     * An element filter within an outer filter: its scope is added on top of the whole stack (root, item, keyword),
+     * although {@code keywords} is joined from the root. So {@code outer( 1 )} within {@code keywords} is the item.
+     */
+    private static QueryElement elementFilterWithinOuterFilter() {
+        return anyMatch( ITEMS, and( attribute( SKU ).equalTo( "A" ), //
+                outer( 1, anyMatch( KEYWORDS, or( attribute( ELEMENT ).equalTo( "k1" ), //
+                        outer( 1, attribute( QTY ).greaterThan( 2 ) ), //
+                        outer( 2, attribute( NAME ).equalTo( "Alpha" ) ) ) ) ) ) );
+    }
+
+    @Test
+    void shouldResolveOuterFilterWithinElementFilterWithinOuterFilterOnTheStack() {
+        final var request = requestWith( elementFilterWithinOuterFilter() );
+        final var writer = RequestSerializer.create( Object.class,
+                b -> b.encrypter( encrypter ).attributeResolver( RESOLVER ) );
+        final var reader = RequestSerializer.create( Object.class,
+                b -> b.encrypter( encrypter ).attributeResolver( RESOLVER ) );
+
+        assertThat( reader.toPageRequest( writer.toBytes( request ) ) ).isEqualTo( request );
+    }
+
+    @Test
+    void attributesOfOuterFilterWithinElementFilterWithinOuterFilterAreFullPaths() {
+        assertThat( elementFilterWithinOuterFilter().attributes() ).extracting( Attribute::name )
+                .containsExactly( "items", "items.sku", "keywords", "keywords", "items.qty", "name" );
+    }
+
     @Test
     void shouldSerializeElementFiltersWithTheSameSerializer() {
         final var request = requestWith( complexFilter() );

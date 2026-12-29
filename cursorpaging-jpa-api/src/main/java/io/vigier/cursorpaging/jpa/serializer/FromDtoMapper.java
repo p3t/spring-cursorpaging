@@ -74,19 +74,45 @@ class FromDtoMapper<E> {
     }
 
     private FilterList filters() {
-        return fromFilterListDto( request.getFilters(), ROOT_SCOPES );
+        return fromFilterListDto( request.getFilters(), Scopes.ROOT );
     }
 
     /**
-     * The scopes of the root: the paths of the bases of the element filters (from the root entity), the last one is
-     * the current base. The empty path is the root.
+     * The scopes of the element filters, as in the {@code CriteriaQueryBuilder}: the paths of the bases (from the root
+     * entity, the empty path is the root) and the index of the current base. Each element filter adds its element on
+     * top of the <b>whole</b> stack, also within an outer filter, and the levels of an outer filter are counted from
+     * the innermost scope.
+     *
+     * @param paths the paths of the scopes, from the root to the innermost one
+     * @param base  the index of the current base
      */
-    private static final List<String> ROOT_SCOPES = List.of( "" );
+    private record Scopes( List<String> paths, int base ) {
 
-    private FilterList fromFilterListDto( final Cursor.FilterList dto, final List<String> scopes ) {
+        static final Scopes ROOT = new Scopes( List.of( "" ), 0 );
+
+        String basePath() {
+            return paths.get( base );
+        }
+
+        Scopes outer( final int levels ) {
+            final var index = paths.size() - 1 - levels;
+            if ( index < 0 ) {
+                throw new SerializerException( "Invalid outer filter: no enclosing scope " + levels + " levels up" );
+            }
+            return new Scopes( paths, index );
+        }
+
+        Scopes withElement( final String path ) {
+            final List<String> extended = new ArrayList<>( paths );
+            extended.add( path );
+            return new Scopes( List.copyOf( extended ), extended.size() - 1 );
+        }
+    }
+
+    private FilterList fromFilterListDto( final Cursor.FilterList dto, final Scopes scopes ) {
         final List<QueryElement> filters = new LinkedList<>();
 
-        filters.addAll( dto.getFiltersList().stream().map( f -> fromFilterDto( f, scopes.getLast() ) ).toList() );
+        filters.addAll( dto.getFiltersList().stream().map( f -> fromFilterDto( f, scopes.basePath() ) ).toList() );
         filters.addAll( dto.getFilterListsList().stream().map( l -> fromNestedListDto( l, scopes ) ).toList() );
         filters.addAll( dto.getRulesList().stream().map( this::filterRuleOf ).toList() );
         filters.addAll( dto.getElementFiltersList().stream().map( e -> fromElementFilterDto( e, scopes ) ).toList() );
@@ -97,22 +123,18 @@ class FromDtoMapper<E> {
         };
     }
 
-    private QueryElement fromNestedListDto( final Cursor.FilterList dto, final List<String> scopes ) {
+    private QueryElement fromNestedListDto( final Cursor.FilterList dto, final Scopes scopes ) {
         final var levels = dto.getOuter();
         if ( levels <= 0 ) {
             return fromFilterListDto( dto, scopes );
         }
-        if ( levels >= scopes.size() ) {
-            throw new SerializerException( "Invalid outer filter: no enclosing scope " + levels + " levels up" );
-        }
-        return OuterFilter.of( levels, unwrap( fromFilterListDto( dto, scopes.subList( 0, scopes.size() - levels ) ) ) );
+        return OuterFilter.of( levels, unwrap( fromFilterListDto( dto, scopes.outer( levels ) ) ) );
     }
 
-    private ElementFilter fromElementFilterDto( final Cursor.ElementFilter dto, final List<String> scopes ) {
-        final var base = scopes.getLast();
+    private ElementFilter fromElementFilterDto( final Cursor.ElementFilter dto, final Scopes scopes ) {
+        final var base = scopes.basePath();
         final var collection = relativeAttributeOf( dto.getCollection(), base );
-        final List<String> nestedScopes = new ArrayList<>( scopes );
-        nestedScopes.add( fullName( base, dto.getCollection().getName() ) );
+        final var nestedScopes = scopes.withElement( fullName( base, dto.getCollection().getName() ) );
         final var filter = unwrap( fromFilterListDto( dto.getFilter(), nestedScopes ) );
         return ElementFilter.of( collection, quantifierOf( dto.getQuantifier() ), filter );
     }

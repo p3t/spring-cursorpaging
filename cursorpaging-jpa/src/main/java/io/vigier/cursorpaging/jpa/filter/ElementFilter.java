@@ -79,32 +79,34 @@ public final class ElementFilter implements QueryElement {
         final List<Attribute> prefixes = new ArrayList<>();
         prefixes.add( null ); // the base of this filter
         prefixes.add( collection );
-        collectAttributes( filter, prefixes, result );
+        collectAttributes( filter, prefixes, 1, result );
         return result;
     }
 
     /**
-     * Collects the attributes of the element as absolute paths. {@code prefixes} are the paths of the enclosing scopes
-     * relative to the base of this filter ({@code null} for the base itself), the last one is the current scope.
+     * Collects the attributes of the element as absolute paths. {@code prefixes} are the paths of the scopes relative
+     * to the base of this filter ({@code null} for the base itself), {@code current} is the index of the current
+     * scope. As in the query builder, a nested element filter adds its element on top of the <b>whole</b> stack (also
+     * within an outer filter), and the levels of an outer filter are counted from the innermost scope.
      */
     private static void collectAttributes( final QueryElement element, final List<Attribute> prefixes,
-            final List<Attribute> result ) {
+            final int current, final List<Attribute> result ) {
         switch ( element ) {
             case final ElementFilter ef -> {
-                final var collection = prefixed( prefixes.getLast(), ef.collection() );
+                final var collection = prefixed( prefixes.get( current ), ef.collection() );
                 result.add( collection );
                 final var nested = new ArrayList<>( prefixes );
                 nested.add( collection );
-                collectAttributes( ef.filter(), nested, result );
+                collectAttributes( ef.filter(), nested, nested.size() - 1, result );
             }
             case final OuterFilter of -> {
                 final var index = prefixes.size() - 1 - of.levels();
                 if ( index >= 0 ) {
-                    collectAttributes( of.filter(), prefixes.subList( 0, index + 1 ), result );
+                    collectAttributes( of.filter(), prefixes, index, result );
                 }
             }
-            case final FilterList fl -> fl.forEach( e -> collectAttributes( e, prefixes, result ) );
-            default -> element.attributes().forEach( a -> result.add( prefixed( prefixes.getLast(), a ) ) );
+            case final FilterList fl -> fl.forEach( e -> collectAttributes( e, prefixes, current, result ) );
+            default -> element.attributes().forEach( a -> result.add( prefixed( prefixes.get( current ), a ) ) );
         }
     }
 
