@@ -33,6 +33,7 @@
   .cmt { color: var(--muted); }
   .scroll { overflow-x: auto; }
   table { border-collapse: collapse; margin: .4em 0 1em; font-size: 14px; }
+  caption { caption-side: top; text-align: left; font-size: 13px; color: var(--muted); padding-bottom: .2em; }
   th, td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; vertical-align: top; }
   th { background: var(--head-bg); font-weight: 600; }
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -89,6 +90,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <div class="scroll">
 <table>
+  <caption>The branches of the position query</caption>
   <tr><th>Branch</th><th>Cursor value</th><th>Order</th><th>OR-term for the position</th><th>Tie condition added</th></tr>
   <tr><td><span class="b b1">1</span></td><td>value <code>v</code></td><td>ASC</td><td><code>X &gt; v OR X IS NULL</code></td><td><code>X = v</code></td></tr>
   <tr><td><span class="b b2">2</span></td><td>value <code>v</code></td><td>DESC</td><td><code>X &lt; v</code></td><td><code>X = v</code></td></tr>
@@ -101,6 +103,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 <p>All examples use this data and a page size of 2. IDs 2 and 8 share the same <code>(A, B)</code>, so
   <code>ID</code> decides between them.</p>
 <table>
+  <caption>Example data (page size 2)</caption>
   <tr><th>ID</th><th>A</th><th>B</th></tr>
   <tr><td class="num">1</td><td class="num">9</td><td class="num">1</td></tr>
   <tr><td class="num">2</td><td class="num">9</td><td class="null">null</td></tr>
@@ -120,6 +123,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <div class="scroll">
 <table>
+  <caption>Pages of Example 1</caption>
   <tr><th>Page</th><th>ID</th><th>A</th><th>B</th><th>Selected by</th></tr>
   <tr class="page-start"><td>1</td><td class="num">7</td><td class="null">null</td><td class="null">null</td><td><span class="b b0">&ndash;</span> first page, no condition</td></tr>
   <tr class="cursor"><td>1</td><td class="num">3</td><td class="null">null</td><td class="num">5</td><td><span class="b b0">&ndash;</span> first page, no condition</td></tr>
@@ -134,6 +138,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Page 2, cursor <code>(A=null, B=5, ID=3)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=null, B=5, ID=3)</code></caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A desc</td><td class="null">null</td><td><span class="b b3">3</span></td><td><code>A IS NOT NULL</code></td></tr>
   <tr><td>B desc</td><td class="num">5</td><td><span class="b b2">2</span></td><td><code>A IS NULL AND B &lt; 5</code></td></tr>
@@ -143,6 +148,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Page 3, cursor <code>(A=9, B=null, ID=8)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=9, B=null, ID=8)</code></caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A desc</td><td class="num">9</td><td><span class="b b2">2</span></td><td><code>A &lt; 9</code></td></tr>
   <tr><td>B desc</td><td class="null">null</td><td><span class="b b3">3</span></td><td><code>A = 9 AND B IS NOT NULL</code></td></tr>
@@ -153,6 +159,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Page 4, cursor <code>(A=9, B=4, ID=5)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=9, B=4, ID=5)</code></caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A desc</td><td class="num">9</td><td><span class="b b2">2</span></td><td><code>A &lt; 9</code></td></tr>
   <tr><td>B desc</td><td class="num">4</td><td><span class="b b2">2</span></td><td><code>A = 9 AND B &lt; 4</code></td></tr>
@@ -173,6 +180,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <div class="scroll">
 <table>
+  <caption>Pages of Example 1.2 (reversed)</caption>
   <tr><th>Returns page</th><th>ID</th><th>A</th><th>B</th><th>Selected by</th></tr>
   <tr class="page-start"><td>3</td><td class="num">5</td><td class="num">9</td><td class="num">4</td><td>B-term <span class="b b1">1</span> <code>A = 9 AND (B &gt; 1 OR B IS NULL)</code></td></tr>
   <tr class="cursor"><td>3</td><td class="num">2</td><td class="num">9</td><td class="null">null</td><td>B-term <span class="b b1">1</span> <code>A = 9 AND (B &gt; 1 OR B IS NULL)</code></td></tr>
@@ -187,6 +195,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Back to page 3, cursor <code>(A=9, B=1, ID=1)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=9, B=1, ID=1)</code> (reversed)</caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A asc</td><td class="num">9</td><td><span class="b b1">1</span></td><td><code>A &gt; 9 OR A IS NULL</code></td></tr>
   <tr><td>B asc</td><td class="num">1</td><td><span class="b b1">1</span></td><td><code>A = 9 AND (B &gt; 1 OR B IS NULL)</code></td></tr>
@@ -196,6 +205,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Back to page 2, cursor <code>(A=9, B=null, ID=2)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=9, B=null, ID=2)</code> (reversed)</caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A asc</td><td class="num">9</td><td><span class="b b1">1</span></td><td><code>A &gt; 9 OR A IS NULL</code></td></tr>
   <tr><td>B asc</td><td class="null">null</td><td><span class="b b4">4</span></td><td>none, nulls are last within <code>A = 9</code></td></tr>
@@ -206,6 +216,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Back to page 1, cursor <code>(A=null, B=2, ID=6)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=null, B=2, ID=6)</code> (reversed)</caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A asc</td><td class="null">null</td><td><span class="b b4">4</span></td><td>none, nulls are last</td></tr>
   <tr><td>B asc</td><td class="num">2</td><td><span class="b b1">1</span></td><td><code>A IS NULL AND (B &gt; 2 OR B IS NULL)</code></td></tr>
@@ -222,6 +233,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <div class="scroll">
 <table>
+  <caption>Pages of Example 2</caption>
   <tr><th>Page</th><th>ID</th><th>A</th><th>B</th><th>Selected by</th></tr>
   <tr class="page-start"><td>1</td><td class="num">6</td><td class="null">null</td><td class="num">2</td><td><span class="b b0">&ndash;</span> first page, no condition</td></tr>
   <tr class="cursor"><td>1</td><td class="num">3</td><td class="null">null</td><td class="num">5</td><td><span class="b b0">&ndash;</span> first page, no condition</td></tr>
@@ -236,6 +248,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Page 2, cursor <code>(A=null, B=5, ID=3)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=null, B=5, ID=3)</code></caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A desc</td><td class="null">null</td><td><span class="b b3">3</span></td><td><code>A IS NOT NULL</code></td></tr>
   <tr><td>B asc</td><td class="num">5</td><td><span class="b b1">1</span></td><td><code>A IS NULL AND (B &gt; 5 OR B IS NULL)</code></td></tr>
@@ -246,6 +259,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Page 3, cursor <code>(A=9, B=1, ID=1)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=9, B=1, ID=1)</code></caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A desc</td><td class="num">9</td><td><span class="b b2">2</span></td><td><code>A &lt; 9</code></td></tr>
   <tr><td>B asc</td><td class="num">1</td><td><span class="b b1">1</span></td><td><code>A = 9 AND (B &gt; 1 OR B IS NULL)</code></td></tr>
@@ -254,6 +268,7 @@ OR (A = :a AND B = :b AND ID-term)</code></pre>
 
 <h3>Page 4, cursor <code>(A=9, B=null, ID=8)</code></h3>
 <table>
+  <caption>OR-terms for the cursor <code>(A=9, B=null, ID=8)</code></caption>
   <tr><th>Position</th><th>Cursor value</th><th>Branch</th><th>OR-term</th></tr>
   <tr><td>A desc</td><td class="num">9</td><td><span class="b b2">2</span></td><td><code>A &lt; 9</code></td></tr>
   <tr><td>B asc</td><td class="null">null</td><td><span class="b b4">4</span></td><td>none, nulls are last within <code>A = 9</code></td></tr>

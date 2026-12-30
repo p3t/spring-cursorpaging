@@ -24,6 +24,14 @@ import lombok.RequiredArgsConstructor;
  * after a map attribute with basic values address the value of a map entry (e.g. {@code labels.color==red}).
  * A {@link RsqlValueConverter} (see {@link #withValueConverter(RsqlValueConverter)}) can normalize the arguments, and
  * {@link #withAttributeResolver(UnaryOperator)} can restrict or map the selectors.
+ * <p>
+ * Each comparison on a path through a collection joins the collection on its own. An <b>element variable</b> in
+ * brackets after a collection attribute applies all comparisons with the same variable to the <b>same</b> element (a
+ * correlated {@code EXISTS} subquery): {@code items[].sku==A;items[].qty=gt=2} matches the entities with an item
+ * {@code A} with a quantity greater than 2. Variables are names ({@code items[a]}), empty ({@code items[]}, one
+ * variable per collection path) or {@code *} (every element must fulfill the comparisons). A variable is bound at the
+ * smallest subtree containing all its comparisons. The variables are removed before a selector is resolved, so the
+ * attribute resolver and the value converter see the plain selector (e.g. {@code items.sku}).
  *
  * @see <a href="https://github.com/jirutka/rsql-parser">rsql-parser</a>
  */

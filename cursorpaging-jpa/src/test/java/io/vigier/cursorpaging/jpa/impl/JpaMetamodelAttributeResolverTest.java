@@ -1,20 +1,17 @@
 package io.vigier.cursorpaging.jpa.impl;
 
-import io.vigier.cursorpaging.jpa.MapEntrySegment;
-import jakarta.persistence.metamodel.MapAttribute;
-import jakarta.persistence.metamodel.SetAttribute;
-import jakarta.persistence.metamodel.Type;
-import java.util.Map;
-import java.util.Set;
 import io.vigier.cursorpaging.jpa.Attribute;
-import jakarta.persistence.metamodel.ManagedType;
-import jakarta.persistence.metamodel.Metamodel;
-import jakarta.persistence.metamodel.SingularAttribute;
-import java.time.Instant;
+import io.vigier.cursorpaging.jpa.CollectionElementSegment;
+import io.vigier.cursorpaging.jpa.MapEntrySegment;
+import jakarta.persistence.metamodel.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -26,6 +23,7 @@ class JpaMetamodelAttributeResolverTest {
 
     // -- test model classes --
 
+    @SuppressWarnings( "unused" )
     static class TestEntity {
         String name;
         Integer age;
@@ -35,10 +33,12 @@ class JpaMetamodelAttributeResolverTest {
         Set<Tag> tags;
     }
 
+    @SuppressWarnings( "unused" )
     static class Tag {
         String name;
     }
 
+    @SuppressWarnings( "unused" )
     static class AuditInfo {
         Instant createdAt;
         Instant modifiedAt;
@@ -71,6 +71,12 @@ class JpaMetamodelAttributeResolverTest {
         lenient().when( metamodel.managedType( Tag.class ) )
                 .thenReturn( tagType );
         mockAttribute( tagType, "name", String.class );
+
+        // Collection of basic values
+        mockSetAttribute( entityType, "keywords", String.class );
+        lenient().when( ( (SetAttribute<?, ?>) entityType.getAttribute( "keywords" ) ).getElementType()
+                        .getPersistenceType() )
+                .thenReturn( Type.PersistenceType.BASIC );
 
         lenient().when( metamodel.managedType( TestEntity.class ) )
                 .thenReturn( entityType );
@@ -152,6 +158,22 @@ class JpaMetamodelAttributeResolverTest {
         assertThat( attribute.name() ).isEqualTo( "tags.name" );
         assertThat( attribute.type() ).isEqualTo( String.class );
         assertThat( attribute.attributes() ).hasSize( 2 );
+    }
+
+    @Test
+    void shouldResolveCollectionOfBasicValuesToItsElements() {
+        final Attribute attribute = resolver.resolve( "keywords" );
+
+        assertThat( attribute.attributes() ).singleElement()
+                .isEqualTo( CollectionElementSegment.of( "keywords", String.class ) );
+        assertThat( attribute.type() ).isEqualTo( String.class );
+        assertThat( attribute.hasCollectionInPath() ).isTrue();
+    }
+
+    @Test
+    void shouldRejectSegmentAfterCollectionOfBasicValues() {
+        assertThatThrownBy( () -> resolver.resolve( "keywords.length" ) ).isInstanceOf(
+                IllegalArgumentException.class );
     }
 
     @Test

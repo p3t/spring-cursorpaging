@@ -51,6 +51,20 @@ message FilterList {
   repeated Filter filters = 2;
   repeated FilterList filter_lists = 3;
   repeated Rule rules = 4;
+  repeated ElementFilter element_filters = 5;
+  int32 outer = 6; // > 0: the list is evaluated against an enclosing scope (OuterFilter), AND semantic
+}
+
+// Filter on the elements of a collection, the attributes of the nested filter are relative to the element
+message ElementFilter {
+  enum Quantifier {
+    ANY = 0;
+    NONE = 1;
+    ALL = 2;
+  }
+  Attribute collection = 1;
+  Quantifier quantifier = 2;
+  FilterList filter = 3;
 }
 
 message Rule {

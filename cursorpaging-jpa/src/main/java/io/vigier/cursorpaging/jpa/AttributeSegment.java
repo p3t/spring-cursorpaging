@@ -18,7 +18,8 @@ import lombok.experimental.Accessors;
 @Getter
 @Accessors( fluent = true )
 @EqualsAndHashCode
-public abstract sealed class AttributeSegment permits EntitySegment, MapEntrySegment {
+public abstract sealed class AttributeSegment permits EntitySegment, MapEntrySegment, CollectionElementSegment,
+        ElementValueSegment {
 
     /**
      * The name of the attribute (property) of the entity.

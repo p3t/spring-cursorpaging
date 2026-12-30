@@ -91,13 +91,13 @@ The complete default operator set of `rsql-parser` is supported:
 In the arguments of `==` and `!=` on **string** attributes, `*` acts as a wildcard and is translated into an SQL
 `LIKE` / `NOT LIKE` condition:
 
-| Expression      | Resulting condition          |
+| Expression                                          | Resulting condition                                        |
 |-----------------|------------------------------|
-| `name==Jo*`     | `name LIKE 'Jo%'`            |
-| `name==*ohn*`   | `name LIKE '%ohn%'`          |
-| `name!=Jo*`     | `name NOT LIKE 'Jo%'`        |
-| `name==Jo\*hn`  | `name = 'Jo*hn'` (escaped)   |
-| `name==10%_*`   | `name LIKE '10\%\_%' ESCAPE '\'` |
+| `name==Jo*`                                         | `name LIKE 'Jo%'`                                          |
+| `name==*ohn*`                                       | `name LIKE '%ohn%'`                                        |
+| `name!=Jo*`                                         | `name NOT LIKE 'Jo%'`                                      |
+| `name==Jo\*hn`                                      | `name = 'Jo*hn'` (escaped)                                 |
+| `name==10%_*`                                       | `name LIKE '10\%\_%' ESCAPE '\'`                           |
 
 Notes:
 
@@ -122,7 +122,9 @@ Paths are resolved through the JPA metamodel, e.g.:
 auditInfo.createdAt=gt=2024-01-01T00:00:00Z
 ```
 
-A segment after a collection attribute addresses an attribute of its elements, e.g. `tags.name==red`.
+A segment after a collection attribute addresses an attribute of its elements, e.g. `tags.name==red`. A collection of
+basic values addresses the values of its elements, e.g. `keywords==urgent` or `keywords!=urgent` (no such keyword).
+To apply several comparisons to the same element, see [Conditions on the Same Element](#conditions-on-the-same-element).
 
 ### Map Entries
 
@@ -137,6 +139,67 @@ labels.app.kubernetes.io==web    # key "app.kubernetes.io"
 
 See [Filtering](filtering.md#map-entries) for the semantics. A negated condition (`!=`, `=out=`) does not match
 entities without the entry.
+
+### Conditions on the Same Element
+
+Every comparison on a path through a collection joins the collection on its own, so `items.sku==A;items.qty=gt=2`
+means "an item with SKU `A`, and an item (maybe another one) with a quantity > 2". An **element variable** in brackets
+after the collection attribute marks the comparisons which apply to the **same** element:
+
+| Expression                                          | Meaning                                                    |
+|-----------------------------------------------------|------------------------------------------------------------|
+| `items[].sku==A;items[].qty=gt=2`                   | an item `A` with qty > 2 (`[]`: one element per path)      |
+| `items[a].sku==A;items[a].qty=gt=2`                 | the same, with a named variable                            |
+| `items[a].sku==A;items[a].qty=gt=2;items[b].sku==B` | an item `A` with qty > 2, and another item `B`             |
+| `items[].sku==A;items[b].sku==B`                    | two items: `A` and `B`                                     |
+| `items.sku==A;items.qty=gt=2`                       | no variable: unchanged, each comparison on its own element |
+| `tags.name==red;tags.name==blue`                    | no variable: tagged red **and** blue (different elements)  |
+| `items[].sku==A;items[].qty!=3`                     | an item `A` whose qty is not 3 (negation per element)      |
+| `tags.name!=red`                                    | no variable: no tag red (`NOT EXISTS`)                     |
+| `items[i].sku==A;items[i].parts[].no==7`            | nested: an item `A` with a part 7                          |
+| `items[*].qty=gt=0`                                 | **every** item has qty > 0 (also records without items)    |
+| `keywords[]=gt=a;keywords[]=lt=c`                   | collection of basic values: one keyword between a and c    |
+
+Rules:
+
+- A variable is a name (`[A-Za-z_][A-Za-z0-9_-]*`), empty (`[]`) or `*`. All `items[]` of an expression refer to the
+  same element, as if they had the same name. Variables are scoped per collection path: `items[a]` and `tags[a]` are
+  different variables, and the variable of a nested collection (`items[i].parts[p]`) is bound within its parent element.
+- Numeric variables (`items[0]`) are rejected: a variable names an element, it is no index.
+- Brackets are only allowed on collections (`@OneToMany`, `@ManyToMany`, `@ElementCollection`), not on other attributes
+  or maps. For a collection of basic values, the collection with the variable is the last segment and addresses the
+  element value: `keywords[]==red`. On an entity or embeddable collection, an attribute of the element must follow.
+- The variables are removed before the selector is resolved (`items[a].sku` → `items.sku`), so the
+  [attribute resolver](#restricting-and-mapping-selectors) and the [value converter](#value-converter) see the plain
+  selector. A resolver must not map a selector with a variable to another path.
+- `[*]` requires the conditions for **every** element; as in predicate logic, an entity with an empty collection
+  fulfills it. To exclude empty collections, add a condition on an element: `items[*].qty=gt=0;items[].qty=gt=0`.
+
+**Scope of a variable**: a variable is bound at the smallest subtree of the expression which contains all comparisons
+with the variable. The operands of this subtree which use the variable form one subquery, the other operands stay
+outside:
+
+```
+status==OPEN;items[].sku==A;items[].qty=gt=2
+  ⇒  status = 'OPEN' AND EXISTS ( item i : i.sku = 'A' AND i.qty > 2 )
+
+items[].sku==A,status==OPEN
+  ⇒  EXISTS ( item i : i.sku = 'A' ) OR status = 'OPEN'
+
+(items[].sku==A;items[].qty=gt=2),items[].sku==B
+  ⇒  EXISTS ( item i : (i.sku = 'A' AND i.qty > 2) OR i.sku = 'B' )
+```
+
+A comparison without the variable which is nested deeper in that subtree is evaluated within the subquery (on the root
+entity): in `items[].sku==A;(items[].qty=gt=2,status==OPEN)`, the condition `status==OPEN` only applies together
+with an item `A`, i.e. `EXISTS ( item i : i.sku = 'A' AND (i.qty > 2 OR status = 'OPEN') )`.
+
+If several variables are bound in the same subtree and share operands in a way that cannot be translated without
+changing the meaning (e.g. `items[a].sku==A,(items[a].qty=gt=1;items[b].sku==B),items[b].qty=gt=2`), the expression
+is rejected with an `IllegalArgumentException`; use parentheses or other variables.
+
+The selectors with variables are valid RSQL, so generic RSQL tooling still parses them. Note that a key of a
+[map entry](#map-entries) must not contain brackets.
 
 ### Value Converter
 
