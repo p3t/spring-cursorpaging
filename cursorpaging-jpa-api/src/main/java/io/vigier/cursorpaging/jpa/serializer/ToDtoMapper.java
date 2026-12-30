@@ -121,9 +121,10 @@ class ToDtoMapper<E> {
             case final OuterFilter of -> b.addFilterLists( toDtoList( of.filter() ).toBuilder()
                     .setOuter( of.levels() )
                     .build() );
-            default -> {
-                // other query elements are not serialized
-            }
+            // Skipping the element would load the following pages without its condition
+            default -> throw new SerializerException(
+                    "Cannot serialize query element of type %s, use a FilterRule with a registered RuleFactory instead".formatted(
+                            f.getClass().getName() ) );
         }
     }
 

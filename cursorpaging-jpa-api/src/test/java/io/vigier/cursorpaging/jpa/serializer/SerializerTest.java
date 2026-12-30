@@ -11,6 +11,9 @@ import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.convert.ConversionService;
@@ -18,6 +21,7 @@ import org.springframework.core.convert.ConversionService;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static io.vigier.cursorpaging.jpa.Filters.attribute;
 import static io.vigier.cursorpaging.jpa.Position.create;
@@ -377,6 +381,51 @@ class SerializerTest {
                 .hasMessageContaining( "No factory registered for filter rule with name" );
     }
 
+    /**
+     * A query element which is neither a filter of the library nor a {@link FilterRule}.
+     */
+    private static class UnknownElement implements QueryElement {
+        @Override
+        public Predicate toPredicate( final QueryBuilder cqb ) {
+            return null;
+        }
+
+        @Override
+        public List<Attribute> attributes() {
+            return List.of();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return false;
+        }
+    }
+
+    static Stream<Arguments> filtersWithUnknownElement() {
+        final var unknown = new UnknownElement();
+        final var known = Filter.create( b -> b.attribute( Attribute.of( "name", String.class ) ).equalTo( "Name-1" ) );
+        final var collection = Attribute.of( "items", String.class );
+        return Stream.of( //
+                Arguments.of( "top level", unknown ), //
+                Arguments.of( "and", Filters.and( known, unknown ) ), //
+                Arguments.of( "or", Filters.or( known, unknown ) ), //
+                Arguments.of( "element filter", Filters.anyMatch( collection, unknown ) ), //
+                Arguments.of( "outer filter", Filters.anyMatch( collection, Filters.outer( 1, unknown ) ) ) );
+    }
+
+    @ParameterizedTest( name = "{0}" )
+    @MethodSource( "filtersWithUnknownElement" )
+    void shouldRejectUnknownQueryElementsOnSerialization( final String description, final QueryElement filter ) {
+        final PageRequest<TestEntity> request = PageRequest.create( b -> b.asc( TestEntity_.id ).filter( filter ) );
+        final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
+        } );
+
+        Assertions.assertThatThrownBy( () -> serializer.toBase64( request ) )
+                .isInstanceOf( SerializerException.class )
+                .hasMessageContaining( UnknownElement.class.getName() )
+                .hasMessageContaining( "RuleFactory" );
+    }
+
     @Test
     void shouldSerializeAndDeserializeRequestsContainingAlwaysFilters() {
         final var request = createPageRequest().copy( b -> b.filter( Filters.and( //
@@ -448,7 +497,7 @@ class SerializerTest {
         final RequestSerializer<TestEntity> serializer = RequestSerializer.create( TestEntity.class, _ -> {
         } );
         // The first request puts the case-insensitive attribute into the cache
-        serializer.toBase64( PageRequest.<TestEntity>create( r -> r.asc( TestEntity_.id )
+        serializer.toBase64( PageRequest.create( r -> r.asc( TestEntity_.id )
                 .filter( Filters.ignoreCase( TestEntity_.name ).equalTo( "abc" ) ) ) );
         final var caseSensitive = PageRequest.<TestEntity>create( r -> r.asc( TestEntity_.id )
                 .filter( attribute( TestEntity_.name ).equalTo( "abc" ) ) );
