@@ -18,7 +18,7 @@
 
   <properties>
     <java.version>25</java.version>
-    <mapstruct.version>1.6.3</mapstruct.version>
+    <mapstruct.version>1.7.0</mapstruct.version>
     <lombok.version>1.18.48</lombok.version>
     <cursorpage.version>0-SNAPSHOT</cursorpage.version>
     <byte-buddy.version>1.18.17</byte-buddy.version>
