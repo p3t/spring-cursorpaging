@@ -26,6 +26,7 @@ arbitrarily complex predicates.
 ## Example: ACL Check
 
 ```java
+import jakarta.persistence.criteria.Predicate;
 
 @RequiredArgsConstructor
 @Builder
@@ -92,9 +93,10 @@ void example() {
 }
 ```
 
-> **Important:** `FilterRule` instances are **not** directly serialized because their implementation is unknown to the
-> serializer. You **must** re-add them on each subsequent request, or register a `RuleFactory` with the
-`RequestSerializer`.
+> **Important:** The implementation of a `FilterRule` is unknown to the serializer, only its name and parameters are
+> stored in the cursor. You **must** register a `RuleFactory` with the `RequestSerializer`, otherwise serializing the
+> page request fails with a `SerializerException`. The same applies to classes which implement `QueryElement` directly:
+> they cannot be serialized, implement `FilterRule` instead.
 
 ---
 

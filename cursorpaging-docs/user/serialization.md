@@ -166,6 +166,10 @@ void example() {
 On serialization the rule's name and parameters are stored; on deserialization the registered factory recreates the
 rule.
 
+Serializing a page request fails with a `SerializerException` if no factory is registered for a rule, or if it contains
+a custom `QueryElement` which is not a `FilterRule`. Otherwise, the following pages would be loaded without the
+condition.
+
 ---
 
 ## `DtoPageRequest` — JSON Page Request
